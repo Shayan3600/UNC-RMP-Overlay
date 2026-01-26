@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "UNC RMP Overlay",
+  "version": "0.2",
+  "description": "Add RateMyProfessor ratings next to instructor names in UNC class search/cart.",
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://pa.cc.unc.edu/*",
+        "https://cs.cc.unc.edu/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["ratings.json"],
+      "matches": [
+        "https://pa.cc.unc.edu/*",
+        "https://cs.cc.unc.edu/*"
+      ]
+    }
+  ]
+}
