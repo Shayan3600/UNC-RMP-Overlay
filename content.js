@@ -1,118 +1,320 @@
-//Displays the data from RMP on the class search page, with a star icon behind it, doubling as a hyperlink to a RMP search of the instructors name.
+// Shows RateMyProfessors ratings under instructor names in UNC class search/cart.
+// Each rating is a link to RMP, with a details card on hover or keyboard focus.
 
+// UNC marks the visible copy of a name with aria-hidden="false". Older pages
+// used p[title]. Titles we add ourselves are not a source.
+const TITLED = "p[title]:not([data-rmp-title])";
+const NAME_SOURCES = `[aria-hidden="false"], ${TITLED}`;
+const LABELED_CELLS = "td, dd"; // table when wide, cards when narrow
+const GRID_CELLS = "div[role='cell'], div[class*='MuiGrid-item']";
+const INSTRUCTOR_LABEL = /^\s*instructors?(\(s\))?\s*:?\s*$/i;
+const COLUMN_TOLERANCE_PX = 24;
+const FEW_RATINGS = 5;
 
-
-let LOOKUP = null;
+let index = null;
 let scheduled = false;
+let saved = {}; // what the extension has stored in the browser
+const recorded = new Set();
 
-console.log("[RMP] loaded on:", location.href, "top?", window === window.top);
-
-function norm(s) {
-  return (s || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z\s'-]/g, "")
-    .replace(/\s+/g, " ");
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
 }
 
-function looksLikeName(s) {
-  return /^[A-Za-z]+(?:[-'][A-Za-z]+)?\s+[A-Za-z]+(?:[-'][A-Za-z]+)?$/.test((s || "").trim());
-}
+/* ---------- Ratings ---------- */
 
-async function loadLookup() {
-  if (LOOKUP) return LOOKUP;
+// Bundled ratings plus the ones looked up, refreshed or typed in since.
+async function loadRatings() {
   const res = await fetch(chrome.runtime.getURL("ratings.json"));
-  LOOKUP = await res.json();
-  console.log("[RMP] ratings.json keys =", Object.keys(LOOKUP).length);
-  return LOOKUP;
+  const bundled = await res.json();
+  saved = await chrome.storage.local.get(null);
+  const all = Object.entries(RMP.merge(bundled, saved));
+  index = RMPNames.buildIndex(Object.fromEntries(all.map(([key, info]) => [key, { ...info, key }])));
 }
 
-function findByPrefix(lookup, fullName) {
-  const k = norm(fullName);
-  if (lookup[k]) return lookup[k];
-  for (const key of Object.keys(lookup)) {
-    if (key.startsWith(k)) return lookup[key];
+// Queues work for background.js. One storage key per name, so several tabs or
+// frames can save at once.
+function queue(key, value) {
+  if (saved[key] || recorded.has(key)) return;
+  recorded.add(key);
+  chrome.storage.local.set({ [key]: value })
+    .catch(err => console.warn("[RMP] Could not queue a lookup", err));
+}
+
+function queueLookup(name, info) {
+  if (!info) {
+    const key = RMPNames.norm(name);
+    if (!saved[`added:${key}`]) queue(`missing:${key}`, { name });
+  } else if (info.id && (!info.spread || RMP.isStale(info.updated)) &&
+      RMP.isStale(saved[`fresh:${info.key}`]?.checked)) {
+    queue(`stale:${info.key}`, { id: info.id });
   }
-  return null;
 }
 
-function rmpSearchUrl(name) {
-  return "https://www.ratemyprofessors.com/search/professors/?q=" +
-    encodeURIComponent(name + " UNC Chapel Hill");
+/* ---------- Finding instructor cells ---------- */
+
+// Positions of every visible "Instructor" heading in a grid layout.
+function instructorHeadings() {
+  const rects = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!INSTRUCTOR_LABEL.test(node.data)) continue;
+    if (node.parentElement.closest("dt, th")) continue; // handled in isInstructorCell
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rect = range.getBoundingClientRect();
+    if (rect.width) rects.push(rect);
+  }
+  return rects;
 }
 
-function makePill(text, href, title) {
-  const a = document.createElement("a");
-  a.href = href;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  a.textContent = text;
-  a.title = title || "";
-
-  // pill styling
-  a.style.display = "inline-flex";
-  a.style.alignItems = "center";
-  a.style.justifyContent = "center";
-  a.style.whiteSpace = "nowrap";
-  a.style.textDecoration = "none";
-
-  a.style.padding = "2px 8px";
-  a.style.borderRadius = "999px";
-  a.style.border = "1px solid rgba(0,0,0,0.18)";
-  a.style.background = "rgba(255,255,255,0.70)";
-  a.style.fontSize = "12px";
-  a.style.lineHeight = "16px";
-
-  return a;
+function isInstructorCell(cell, source, headings) {
+  if (cell.tagName === "DD") {
+    let label = cell.previousElementSibling;
+    while (label && label.tagName !== "DT") label = label.previousElementSibling;
+    if (label) return INSTRUCTOR_LABEL.test(label.textContent);
+  }
+  if (cell.tagName === "TD") {
+    const ths = [...(cell.closest("table")?.querySelectorAll("th") || [])];
+    if (ths.length) {
+      return ths.some(th => th.cellIndex === cell.cellIndex &&
+        INSTRUCTOR_LABEL.test(th.textContent));
+    }
+  }
+  // Grid layouts don't link cells to headings, so compare positions with the
+  // nearest heading above. Earlier ones may belong to a different layout.
+  const rect = source.getBoundingClientRect();
+  const nearest = headings
+    .filter(h => h.bottom <= rect.top)
+    .reduce((best, h) => (!best || h.bottom > best.bottom ? h : best), null);
+  return !!nearest && Math.abs(nearest.left - rect.left) <= COLUMN_TOLERANCE_PX;
 }
 
-function injectOne(nameSpan, lookup) {
-  const name = nameSpan.textContent.trim();
-  if (!looksLikeName(name)) return;
+// Map of cell -> instructor names in it.
+function findInstructors() {
+  const headings = instructorHeadings();
+  const cells = new Map();
+  for (const source of document.querySelectorAll(NAME_SOURCES)) {
+    if (source.closest("[data-rmp]")) continue;
+    if (source.parentElement.closest(TITLED)) continue; // the title covers it
+    const titled = source.matches(TITLED);
+    let names = RMPNames.parse(titled ? source.title : source.textContent);
+    if (!names.length) continue;
+    const cell = source.closest(LABELED_CELLS) ||
+      source.closest(GRID_CELLS) || source.parentElement;
+    // Outside a known instructor column, only trust names we have ratings for.
+    if (!isInstructorCell(cell, source, headings)) {
+      names = names.filter(n => RMPNames.find(index, n));
+      if (!names.length) continue;
+    }
+    if (!cells.has(cell)) cells.set(cell, new Set());
+    names.forEach(n => cells.get(cell).add(n));
+  }
+  return cells;
+}
 
-  // The cell container around the instructor name
-  const instructorCell =
-    nameSpan.closest("dd") ||
-    nameSpan.closest("td") ||
-    nameSpan.closest("div[role='cell']") ||
-    nameSpan.closest("div[class*='MuiGrid-item']") ||
-    nameSpan.parentElement;
+/* ---------- Rating pill ---------- */
 
-  if (!instructorCell) return;
+function hasRating(info) {
+  return !!info && typeof info.avgRating === "number" && info.avgRating > 0 && info.count !== 0;
+}
 
-  // avoid duplicates
-  if (instructorCell.querySelector("[data-rmp-pill='1']")) return;
+function hasFewRatings(info) {
+  return typeof info.count === "number" && info.count < FEW_RATINGS;
+}
 
-  const info = findByPrefix(lookup, name);
+function tier(info) {
+  if (hasFewRatings(info)) return "few";
+  if (info.avgRating >= 4) return "high";
+  return info.avgRating >= 3 ? "mid" : "low";
+}
 
-  let text = "⭐ —";
-  if (info && typeof info.avgRating === "number") {
-    const count = (typeof info.count === "number") ? info.count : null;
-    text = `⭐ ${info.avgRating.toFixed(1)}${count != null ? ` (${count})` : ""}`;
+function rmpUrl(name, info) {
+  if (info && /^\d+$/.test(String(info.id))) return RMP.profileUrl(info.id);
+  return RMP.searchUrl(name);
+}
+
+// "100+" when ratings.json only knows the first 100.
+function shortCount(info) {
+  return `${info.count}${info.countIsMinimum ? "+" : ""}`;
+}
+
+function countText(info) {
+  return `${shortCount(info)} rating${info.count === 1 ? "" : "s"}`;
+}
+
+// Reads like part of UNC's page: "4.6 (80)", or "4.6 Smith" in shared cells,
+// where the column is too narrow for both.
+function makePill(name, showName) {
+  const info = RMPNames.find(index, name);
+  const lastName = name.split(" ").pop();
+  const pill = el("a", "rmp-pill");
+  pill.href = rmpUrl(name, info);
+  pill.target = "_blank";
+  pill.rel = "noopener noreferrer";
+
+  queueLookup(name, info);
+  if (!hasRating(info)) {
+    pill.classList.add("rmp-none");
+    pill.textContent = showName ? `– ${lastName}` : "No ratings";
+    pill.title = `Search RateMyProfessors for ${name}`;
+    pill.setAttribute("aria-label", `${name}: no ratings found. ${pill.title}`);
+    return pill;
   }
 
-  const pill = makePill(text, rmpSearchUrl(name), `Open RateMyProfessors for ${name}`);
-  pill.setAttribute("data-rmp-pill", "1");
+  const score = info.avgRating.toFixed(1);
+  const hasCount = typeof info.count === "number";
+  pill.append(el("b", `rmp-score rmp-${tier(info)}`, score));
+  if (showName) pill.append(` ${lastName}`);
+  else if (hasCount) pill.append(` (${shortCount(info)})`);
+  pill.setAttribute("aria-label",
+    `${name}: ${score} out of 5${hasCount ? `, ${countText(info)}` : ""}. Opens RateMyProfessors`);
 
-  // Make the cell behave like a vertical stack: name on top, pill under it
-  instructorCell.style.display = "flex";
-  instructorCell.style.flexDirection = "column";
-  instructorCell.style.alignItems = "flex-start";
-  instructorCell.style.gap = "4px";
-
-  // Design for a cleaner display of the new information
-  nameSpan.style.whiteSpace = "nowrap";
-  nameSpan.style.maxWidth = "100%";
-  nameSpan.style.overflow = "hidden";
-  nameSpan.style.textOverflow = "ellipsis";
-
-  instructorCell.appendChild(pill);
+  pill.addEventListener("mouseenter", () => showCard(pill, name, info));
+  pill.addEventListener("focus", () => showCard(pill, name, info));
+  pill.addEventListener("mouseleave", hideCardSoon);
+  pill.addEventListener("blur", hideCardSoon);
+  return pill;
 }
 
-async function apply() {
-  const lookup = await loadLookup();
-  const spans = [...document.querySelectorAll('span[aria-hidden="false"]')];
-  spans.forEach(s => injectOne(s, lookup));
+/* ---------- Details card (one, shared by all pills) ---------- */
+
+let card = null;
+let cardPill = null;
+let hideTimer = 0;
+
+// How many 5s, 4s, 3s, 2s and 1s, like the chart on RateMyProfessors.
+function makeSpread(spread) {
+  const most = Math.max(...spread);
+  const table = el("div", "rmp-spread");
+  for (let stars = 5; stars >= 1; stars--) {
+    const amount = spread[stars - 1];
+    const track = el("div", "rmp-track");
+    const bar = el("div", `rmp-bar rmp-${tier({ avgRating: stars })}`);
+    bar.style.width = `${(amount / most) * 100}%`;
+    track.append(bar);
+    table.append(el("div", "", stars), track, el("div", "rmp-amount", amount));
+  }
+  return table;
+}
+
+function makeFact(value, label) {
+  const fact = el("div");
+  fact.append(el("b", "", value), ` ${label}`);
+  return fact;
+}
+
+// Everything except avgRating is optional in ratings.json.
+function fillCard(name, info) {
+  const score = el("div", `rmp-card-score rmp-${tier(info)}`, info.avgRating.toFixed(1));
+  const who = el("div");
+  who.append(el("div", "rmp-card-name", name));
+  if (info.department) who.append(el("div", "", info.department));
+  if (typeof info.count === "number") who.append(el("div", "", countText(info)));
+  const top = el("div", "rmp-card-top");
+  top.append(score, who);
+  card.replaceChildren(top);
+
+  if (Array.isArray(info.spread) && Math.max(...info.spread) > 0) card.append(makeSpread(info.spread));
+
+  const facts = el("div", "rmp-facts");
+  if (typeof info.wouldTakeAgain === "number" && info.wouldTakeAgain >= 0) {
+    facts.append(makeFact(`${Math.round(info.wouldTakeAgain)}%`, "would take again"));
+  }
+  if (typeof info.difficulty === "number") {
+    facts.append(makeFact(info.difficulty.toFixed(1), "difficulty"));
+  }
+  if (facts.children.length) card.append(facts);
+  if (Array.isArray(info.tags) && info.tags.length) {
+    card.append(el("div", "rmp-card-tags", info.tags.slice(0, 3).join(", ")));
+  }
+}
+
+function showCard(pill, name, info) {
+  clearTimeout(hideTimer);
+  if (!card) {
+    card = el("div", "rmp-card");
+    card.id = "rmp-card";
+    card.dataset.rmp = "card";
+    card.setAttribute("role", "tooltip");
+    card.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    card.addEventListener("mouseleave", hideCardSoon);
+  }
+  if (!card.isConnected) document.body.append(card);
+  cardPill?.removeAttribute("aria-describedby");
+  cardPill = pill;
+  pill.setAttribute("aria-describedby", card.id);
+  fillCard(name, info);
+  card.hidden = false;
+
+  // Below the pill, or above it when there isn't room.
+  const p = pill.getBoundingClientRect();
+  const c = card.getBoundingClientRect();
+  const below = p.bottom + 6;
+  const top = below + c.height > innerHeight - 8 ? p.top - c.height - 6 : below;
+  card.style.top = `${Math.max(8, top)}px`;
+  card.style.left = `${Math.max(8, Math.min(p.left, innerWidth - c.width - 8))}px`;
+}
+
+function hideCard() {
+  clearTimeout(hideTimer);
+  if (card) card.hidden = true;
+  cardPill?.removeAttribute("aria-describedby");
+  cardPill = null;
+}
+
+function hideCardSoon() {
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(hideCard, 150);
+}
+
+/* ---------- Keeping the page up to date ---------- */
+
+// Changes when a cell's instructors or their scores do.
+function signature(names) {
+  return [...names].map(name => {
+    const info = RMPNames.find(index, name);
+    return `${name}:${info?.avgRating}:${info?.count}`;
+  }).join("|");
+}
+
+function apply() {
+  const cells = findInstructors();
+
+  // Remove ratings that no longer match their cell.
+  for (const group of document.querySelectorAll("[data-rmp='group']")) {
+    const names = cells.get(group.parentElement);
+    if (names && group.dataset.rmpNames === signature(names)) {
+      cells.delete(group.parentElement);
+    } else {
+      group.parentElement.removeAttribute("data-rmp-cell");
+      if (group.parentElement.hasAttribute("data-rmp-title")) {
+        group.parentElement.removeAttribute("data-rmp-title");
+        group.parentElement.removeAttribute("title");
+      }
+      group.remove();
+    }
+  }
+
+  for (const [cell, names] of cells) {
+    const group = el("div", "rmp-group");
+    group.dataset.rmp = "group";
+    group.dataset.rmpNames = signature(names);
+    names.forEach(n => group.append(makePill(n, names.size > 1)));
+    // Opening RMP shouldn't also expand the class row.
+    group.addEventListener("click", e => e.stopPropagation());
+    cell.setAttribute("data-rmp-cell", "");
+    if (!cell.matches("[title]") && !cell.querySelector("[title]")) {
+      cell.title = [...names].join(", "); // the page truncates long names
+      cell.setAttribute("data-rmp-title", "");
+    }
+    cell.append(group);
+  }
+
+  if (cardPill && !cardPill.isConnected) hideCard();
 }
 
 function scheduleApply() {
@@ -120,11 +322,34 @@ function scheduleApply() {
   scheduled = true;
   setTimeout(() => {
     scheduled = false;
-    apply().catch(err => console.error("[RMP] apply error:", err));
+    apply();
   }, 200);
 }
 
-scheduleApply();
+async function start() {
+  try {
+    await loadRatings();
+  } catch (err) {
+    console.error("[RMP] Could not load ratings. Is ratings.json valid JSON?", err);
+    return;
+  }
+  apply();
+  chrome.runtime.sendMessage("lookup").catch(() => {}); // resume unfinished lookups
+  new MutationObserver(mutations => {
+    const ours = ({ target }) =>
+      (target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement)?.closest("[data-rmp]");
+    if (!mutations.every(ours)) scheduleApply();
+  }).observe(document.documentElement, {
+    childList: true, characterData: true, subtree: true,
+    attributes: true, attributeFilter: ["title"]
+  });
+  chrome.storage.onChanged.addListener(async changes => {
+    if (!Object.keys(changes).some(key => /^(added|fresh):/.test(key))) return;
+    await loadRatings();
+    apply();
+  });
+  addEventListener("scroll", hideCard, { capture: true, passive: true });
+  addEventListener("keydown", e => { if (e.key === "Escape") hideCard(); });
+}
 
-const obs = new MutationObserver(scheduleApply);
-obs.observe(document.documentElement, { childList: true, subtree: true });
+start();

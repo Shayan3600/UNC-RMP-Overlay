@@ -1,0 +1,86 @@
+/* Everything is prefixed with rmp- so it can't clash with UNC's styles. */
+
+[data-rmp-cell]:not(td, dd) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+
+[data-rmp-cell] > :not(.rmp-group) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rmp-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  max-width: 100%;
+}
+
+:is(td, dd) > .rmp-group { margin-top: 2px; }
+
+a.rmp-pill {
+  max-width: 100%;
+  overflow: hidden;
+  color: #4a4a4a;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.rmp-pill:visited { color: #4a4a4a; }
+a.rmp-pill:hover { text-decoration: underline; }
+a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
+
+.rmp-high { background: #1b7f4b; color: #fff; }
+.rmp-mid { background: #f6c244; color: #332100; }
+.rmp-low { background: #c8372d; color: #fff; }
+.rmp-few { background: #dfe5ec; color: #333; } /* too few ratings to judge */
+
+.rmp-score { display: inline-block; padding: 0 7px; border-radius: 9px; }
+
+.rmp-card {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  width: 270px;
+  padding: 16px;
+  border: 1px solid #c5d6e6;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(19, 41, 75, 0.2);
+  color: #1a1a1a;
+  font: 13px/18px Arial, sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: normal;
+}
+
+.rmp-card[hidden] { display: none; }
+
+.rmp-card-top { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.rmp-card-score { flex: none; width: 56px; border-radius: 50%; font-size: 22px; font-weight: 700; line-height: 56px; text-align: center; }
+.rmp-card-name { font-size: 15px; font-weight: 700; }
+
+.rmp-spread {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 10px;
+  line-height: 16px;
+}
+.rmp-track { height: 10px; border-radius: 5px; background: #e8eef4; overflow: hidden; }
+.rmp-bar { height: 100%; border-radius: 5px; }
+.rmp-amount { text-align: right; }
+
+.rmp-facts { display: flex; gap: 16px; margin-top: 10px; }
+.rmp-card-tags { margin-top: 6px; color: #595959; }

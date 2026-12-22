@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "UNC RMP Overlay",
-  "version": "0.2",
+  "version": "0.3",
   "description": "Add RateMyProfessor ratings next to instructor names in UNC class search/cart.",
   "icons": {
     "16": "icon16.png",
@@ -14,18 +14,43 @@
         "https://pa.cc.unc.edu/*",
         "https://cs.cc.unc.edu/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "names.js",
+        "rmp.js",
+        "content.js"
+      ],
       "run_at": "document_idle",
-      "all_frames": true
+      "all_frames": true,
+      "css": [
+        "styles.css"
+      ]
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["ratings.json"],
+      "resources": [
+        "ratings.json"
+      ],
       "matches": [
         "https://pa.cc.unc.edu/*",
         "https://cs.cc.unc.edu/*"
       ]
     }
+  ],
+  "permissions": [
+    "storage"
+  ],
+  "action": {
+    "default_title": "Missing instructors"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "missing.html",
+    "open_in_tab": true
+  },
+  "host_permissions": [
+    "https://www.ratemyprofessors.com/*"
   ]
 }

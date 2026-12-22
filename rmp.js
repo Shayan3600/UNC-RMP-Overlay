@@ -1,0 +1,114 @@
+// Reads RateMyProfessors pages and merges the results with ratings.json.
+// No extension APIs here, so it also runs in Node.
+
+const RMP = (() => {
+  const SITE = "https://www.ratemyprofessors.com";
+  const SCHOOL_ID = 1232; // UNC Chapel Hill
+  const STALE_MS = 30 * 24 * 60 * 60 * 1000;
+
+  function searchUrl(name) {
+    return `${SITE}/search/professors/${SCHOOL_ID}?q=${encodeURIComponent(name)}`;
+  }
+
+  function profileUrl(id) {
+    return `${SITE}/professor/${id}`;
+  }
+
+  function today() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  // Pages embed their data as one line of JSON. Throws if that changes.
+  function parseStore(html) {
+    const json = html.match(/__RELAY_STORE__ = (\{.*\});\s*$/m);
+    if (!json) throw new Error("RateMyProfessors' pages have changed");
+    return JSON.parse(json[1]);
+  }
+
+  function parseTeachers(html) {
+    const store = parseStore(html);
+    return Object.values(store)
+      .filter(item => item?.__typename === "Teacher" &&
+        store[item.school?.__ref]?.legacyId === SCHOOL_ID)
+      .map(teacher => ({ ...teacher, spread: store[teacher.ratingsDistribution?.__ref] }));
+  }
+
+  function toRating(teacher) {
+    const info = {
+      avgRating: teacher.avgRating,
+      count: teacher.numRatings,
+      difficulty: teacher.avgDifficulty,
+      id: teacher.legacyId,
+      updated: today()
+    };
+    if (teacher.department) info.department = teacher.department;
+    if (teacher.wouldTakeAgainPercent >= 0) { // -1 means not enough answers
+      info.wouldTakeAgain = Math.round(teacher.wouldTakeAgainPercent);
+    }
+    if (teacher.spread) { // how many 1s, 2s, 3s, 4s and 5s; only on profile pages
+      const { r1, r2, r3, r4, r5 } = teacher.spread;
+      info.spread = [r1, r2, r3, r4, r5];
+    }
+    return info;
+  }
+
+  function fits(name, teacher, names) {
+    const index = names.buildIndex({ [`${teacher.firstName} ${teacher.lastName}`]: teacher });
+    return teacher.numRatings > 0 && !!names.find(index, name);
+  }
+
+  // Search also returns people with similar names. Returns null unless exactly
+  // one rated professor fits.
+  function fromSearch(html, name, names) {
+    const matches = parseTeachers(html).filter(t => fits(name, t, names));
+    return matches.length === 1 ? toRating(matches[0]) : null;
+  }
+
+  // Returns null if the profile belongs to someone else or has no ratings now.
+  function fromProfile(html, id, name, names) {
+    const teacher = parseTeachers(html).find(t => t.legacyId === id);
+    return teacher && fits(name, teacher, names) ? toRating(teacher) : null;
+  }
+
+  // For finding new professors: whose profile this is, their scores if they
+  // have any, and the IDs under "Similar Professors". Null for other schools.
+  function readProfile(html, id) {
+    const teacher = parseTeachers(html).find(t => t.legacyId === id);
+    if (!teacher) return null;
+    const name = `${teacher.firstName} ${teacher.lastName}`
+      .replace(/^((dr|prof|professor|mr|mrs|ms)\.? )+/i, "").replace(/\s+/g, " ").trim();
+    const similar = Object.values(parseStore(html))
+      .filter(item => item?.__typename === "RelatedTeacher").map(item => item.legacyId);
+    return { name, info: teacher.numRatings > 0 ? toRating(teacher) : null, similar };
+  }
+
+  // New scores replace old ones. Tags and department stay if the page has none.
+  function refreshed(old, info) {
+    const { countIsMinimum, wouldTakeAgain, ...kept } = old;
+    return { ...kept, ...info };
+  }
+
+  function isStale(date) {
+    return !(Date.parse(date) > Date.now() - STALE_MS);
+  }
+
+  // Combines ratings.json with what the extension saved in the browser:
+  //   "added:<name>" -> { name, ...scores } or { name, none: true }
+  //   "fresh:<name>" -> { checked, ...scores }, or only { checked } if that failed
+  function merge(bundled, saved) {
+    const all = {};
+    for (const [key, { name, none, ...info }] of Object.entries(saved)) {
+      if (key.startsWith("added:") && !none) all[key.slice("added:".length)] = info;
+    }
+    Object.assign(all, bundled);
+    for (const key of Object.keys(all)) {
+      const { checked, ...info } = saved[`fresh:${key}`] || {};
+      if (info.updated >= (all[key].updated || "")) all[key] = refreshed(all[key], info);
+    }
+    return all;
+  }
+
+  return { searchUrl, profileUrl, today, fromSearch, fromProfile, readProfile, refreshed, isStale, merge };
+})();
+
+if (typeof module !== "undefined") module.exports = RMP;

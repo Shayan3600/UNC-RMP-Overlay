@@ -1,0 +1,51 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body { margin: 0; background: #fff; color: #1a1a1a; font: 14px/20px Arial, sans-serif; }
+main { max-width: 960px; padding: 24px 32px 48px; }
+h1 { margin: 0 0 8px; color: #13294b; font-size: 22px; line-height: 28px; }
+h2 { margin: 28px 0 8px; color: #13294b; font-size: 16px; line-height: 22px; }
+h2 span { font-weight: 400; }
+p { max-width: 70ch; margin: 0 0 8px; }
+a { color: #0b5394; }
+#paused { padding: 8px 10px; border: 1px solid #c9a227; border-radius: 12px; background: #fff8dc; }
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(170px, 1fr) 76px 76px 98px 98px 184px;
+  align-items: center;
+  gap: 10px;
+}
+.head { padding: 6px 16px; border-radius: 16px; background: #d9eaf7; color: #13294b; font-weight: 700; }
+form { padding: 10px 16px; border-bottom: 1px solid #d0d0d0; }
+.who { min-width: 0; overflow-wrap: anywhere; }
+.who div { color: #595959; font-size: 13px; }
+.actions { display: flex; gap: 6px; }
+
+label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+input { display: block; width: 100%; padding: 5px 10px; border: 1px solid #7d8ea3; border-radius: 15px; font: inherit; }
+button {
+  padding: 5px 12px;
+  border: 1px solid #7d8ea3;
+  border-radius: 15px;
+  background: #fff;
+  color: #13294b;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:hover { background: #d9eaf7; }
+button[type="submit"], #download { border-color: #13294b; background: #13294b; color: #fff; }
+button[type="submit"]:hover, #download:hover { background: #2a4a7c; }
+:focus-visible { outline: 2px solid #4b9cd3; outline-offset: 2px; }
+
+#done { margin: 0 0 14px; padding: 0; border-top: 1px solid #4b9cd3; list-style: none; }
+#done li { display: flex; align-items: center; gap: 14px; padding: 7px 16px; border-bottom: 1px solid #d0d0d0; }
+#done .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 800px) {
+  .head { display: none !important; }
+  .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .who, .actions { grid-column: 1 / -1; }
+  label span { position: static; width: auto; height: auto; clip-path: none; }
+}

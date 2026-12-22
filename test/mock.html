@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<!-- Stand-in for the UNC class search page, with made-up professors.
+     Serve the repo root (python -m http.server) and open /test/mock.html -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Mock class search</title>
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 24px; background: #f4f6fa; font: 16px Arial, sans-serif; }
+  .row { display: grid; grid-template-columns: 170px 90px 150px 150px 130px; padding: 14px; }
+  .head { font-size: 12px; font-weight: 700; color: #566173; text-transform: uppercase; }
+  .body { background: #fff; margin-bottom: 8px; min-height: 40px; align-items: center; }
+  .row > div { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding-right: 8px; }
+  table { table-layout: fixed; width: 420px; background: #fff; text-align: left; }
+  td { overflow: hidden; white-space: nowrap; padding: 11px 0; }
+  td div { overflow: hidden; text-overflow: ellipsis; }
+  dl { width: 400px; padding: 12px; background: #fff; }
+  dl > div { display: flex; }
+  dt { flex: 0 0 110px; }
+  dd { margin: 0; min-width: 0; }
+</style>
+<h2>Example Course | TEST 101</h2>
+<h3>January 2026 layout</h3>
+<div class="row head"><div>Section</div><div>Days</div><div>Room</div><div>Instructor</div><div>Dates</div></div>
+<div id="rows"></div>
+<h3>Current layout, wide window</h3>
+<table id="wide"><thead><tr><th>Section</th><th>Room</th><th><button>Instructor</button></th><th>Dates</th></tr></thead><tbody></tbody></table>
+<h3>Current layout, narrow window</h3>
+<dl id="narrow"></dl>
+<h3>Older layout</h3>
+<div class="row head"><div>Room</div><div></div><div>Instructor</div></div>
+<div class="row body" id="old"><div><p title="Example Hall">Example Hall</p></div><div></div>
+<div class="MuiGrid-item"><p title="Lowell Harsh"><span aria-hidden="false">Lowell H...</span></p></div></div>
+<script>
+  const names = ["Greta Highmark", "Milo J. Middleton-Longname", "Lowell Harsh", "Fay Fewer",
+    "José Unrated", "Greta Highmark, Lowell Harsh, José Unrated", "Staff"];
+  document.getElementById("rows").innerHTML = names.map((n, i) => `<div class="row body">
+    <div>00${i + 1} - LEC</div><div>TuTh</div>
+    <div class="MuiGrid-item"><span aria-hidden="false">Example Hall</span></div>
+    <div class="MuiGrid-item"><span aria-hidden="false">${n}</span></div>
+    <div>01/07 - 05/07</div></div>`).join("");
+
+  // Same nesting as the live page in December 2026.
+  const live = n => `<div class="cx-MuiGrid-root cx-MuiGrid-item"><span title="${n}">
+    <div aria-hidden="false">${n}</div></span></div>`;
+  document.querySelector("#wide tbody").innerHTML = names.map((n, i) => `<tr><td>00${i + 1} - LEC</td>
+    <td>${live("Example Hall")}</td><td>${live(n)}</td><td>01/06 - 05/06</td></tr>`).join("");
+  document.getElementById("narrow").innerHTML = names.map(n => `
+    <div><dt>Room<span aria-hidden="true">:</span></dt><dd>${live("Example Hall")}</dd></div>
+    <div><dt>Instructor<span aria-hidden="true">:</span></dt><dd>${live(n)}</dd></div>`).join("");
+
+  const mockRatings = {
+    "greta highmark": { avgRating: 4.6, count: 80, difficulty: 2.8, wouldTakeAgain: 91,
+      department: "Example Studies", id: 1, spread: [3, 2, 5, 14, 56], tags: ["Clear grading", "Gives good feedback"] },
+    "milo middleton-longname": { avgRating: 3.4, count: 43 },
+    "lowell harsh": { avgRating: 2.1, count: 100, countIsMinimum: true, difficulty: 4.5, spread: [48, 21, 14, 8, 9] },
+    "fay fewer": { avgRating: 5, count: 2 }
+  };
+  window.chrome = { runtime: { sendMessage: async () => {}, getURL: () =>
+    "data:application/json," + encodeURIComponent(JSON.stringify(mockRatings)) },
+    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } } };
+</script>
+<script src="../names.js"></script>
+<script src="../rmp.js"></script>
+<script src="../content.js"></script>
+</html>

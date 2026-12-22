@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Missing instructors</title>
+  <link rel="icon" href="icon48.png">
+  <link rel="stylesheet" href="missing.css">
+</head>
+<body>
+  <main>
+    <h1>Missing instructors</h1>
+    <p>These instructors were on your UNC class pages but have no rating yet. If a lookup finds
+      no clear match, look them up and fill in the scores.</p>
+    <p id="paused" role="status" hidden></p>
+
+    <section>
+      <h2>No rating yet <span id="missing-count"></span></h2>
+      <p id="empty" hidden>Nobody right now. Open UNC's class search or your shopping cart, and
+        anyone without a rating will show up here.</p>
+      <div id="missing-head" class="columns head" aria-hidden="true">
+        <span>Instructor</span><span>Quality</span><span>Ratings</span><span>Difficulty</span><span>Take again %</span>
+      </div>
+      <div id="missing"></div>
+    </section>
+
+    <section id="done-section" hidden>
+      <h2>Added <span id="done-count"></span></h2>
+      <ul id="done"></ul>
+      <p><button id="download" type="button">Download ratings.json</button>
+        All ratings, including these.</p>
+    </section>
+  </main>
+
+  <template id="row">
+    <form class="columns">
+      <div class="who">
+        <strong class="name"></strong>
+        <div><span class="status"></span> <a target="_blank" rel="noopener noreferrer">Look up</a></div>
+      </div>
+      <label><span>Quality</span><input name="avgRating" type="number" min="1" max="5" step="0.1" placeholder="1–5" required></label>
+      <label><span>Ratings</span><input name="count" type="number" min="1" step="1" required></label>
+      <label><span>Difficulty</span><input name="difficulty" type="number" min="1" max="5" step="0.1" placeholder="Optional"></label>
+      <label><span>Take again %</span><input name="wouldTakeAgain" type="number" min="0" max="100" step="1" placeholder="Optional"></label>
+      <div class="actions">
+        <button type="submit">Save</button>
+        <button type="button" class="none">Not on RMP</button>
+      </div>
+    </form>
+  </template>
+
+  <script src="names.js"></script>
+  <script src="rmp.js"></script>
+  <script src="missing.js"></script>
+</body>
+</html>
