@@ -10,6 +10,10 @@ const GRID_CELLS = "div[role='cell'], div[class*='MuiGrid-item']";
 const INSTRUCTOR_LABEL = /^\s*instructors?(\(s\))?\s*:?\s*$/i;
 const COLUMN_TOLERANCE_PX = 24;
 const FEW_RATINGS = 5;
+// "Intro to Economics | ECON 101" in search, "ECON 101: INTRO" in the cart.
+const COURSE_TITLE = /(?:^|\|)\s*([A-Z]{3,4})\W{0,3}(\d{1,3}[A-Z]{0,2})\s*(?::|$)/;
+const HOVER_MS = 400; // don't look up courses for cards passed over quickly
+const COURSES_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 
 let index = null;
 let scheduled = false;
@@ -91,6 +95,21 @@ function isInstructorCell(cell, source, headings) {
     .filter(h => h.bottom <= rect.top)
     .reduce((best, h) => (!best || h.bottom > best.bottom ? h : best), null);
   return !!nearest && Math.abs(nearest.left - rect.left) <= COLUMN_TOLERANCE_PX;
+}
+
+// The course an element is listed under, like "ECON 101": the last title above it.
+function courseAbove(node) {
+  let course = "";
+  // UNC splits some titles into several text nodes, so read whole elements.
+  for (const element of document.body.querySelectorAll("*")) {
+    if (!(element.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+    if (element.childElementCount || !element.textContent) continue;
+    const match = element.textContent.match(COURSE_TITLE);
+    if (match && !element.closest("td, dd, script, style, [data-rmp]")) {
+      course = `${match[1]} ${match[2]}`;
+    }
+  }
+  return course;
 }
 
 // Map of cell -> instructor names in it.
@@ -185,6 +204,8 @@ function makePill(name, showName) {
 let card = null;
 let cardPill = null;
 let hideTimer = 0;
+let courseTimer;
+let redrawCard;
 
 function svg(tag, attributes) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -229,8 +250,48 @@ function makeFact(value, label) {
   return fact;
 }
 
+function isWaiting(result) {
+  return !result?.checked && !(saved.lookup?.pausedUntil > Date.now());
+}
+
+// The professor's average in this course, and when they were last rated.
+// background.js looks these up the first time a card is open.
+function makeCourse(info, course) {
+  const box = el("div", "rmp-course");
+  const result = saved[`courses:${info.id}`];
+  if (!info.id || !result?.checked) {
+    if (info.id && course && isWaiting(result)) box.append(`Checking ${course} ratings\u2026`);
+    return box;
+  }
+  if (course) {
+    const rating = RMP.courseRating(result.courses, course);
+    const line = el("div", rating?.count >= FEW_RATINGS ? "" : "rmp-muted");
+    if (rating) {
+      line.append(el("b", "", `${course}: ${rating.avgRating.toFixed(1)}`),
+        ` from ${countText(rating)}, `,
+        el("span", "rmp-together", `${rating.difficulty.toFixed(1)} difficulty`));
+    } else {
+      line.append(`No ratings for ${course} yet`);
+    }
+    box.append(line);
+  }
+  if (result.lastRated) {
+    const month = new Date(result.lastRated).toLocaleDateString("en-US",
+      { month: "short", year: "numeric", timeZone: "UTC" });
+    box.append(el("div", "rmp-muted", `Last rated ${month}`));
+  }
+  return box;
+}
+
+function queueCourses(id) {
+  const key = `courses:${id}`;
+  if (saved[key]?.checked > Date.now() - COURSES_STALE_MS) return;
+  chrome.storage.local.set({ [key]: { id } })
+    .catch(err => console.warn("[RMP] Could not queue a lookup", err));
+}
+
 // Everything except avgRating is optional in ratings.json.
-function fillCard(name, info) {
+function fillCard(name, info, course) {
   const score = info.avgRating.toFixed(1);
   const hasSpread = Array.isArray(info.spread) && Math.max(...info.spread) > 0;
   const who = el("div");
@@ -255,6 +316,8 @@ function fillCard(name, info) {
   if (Array.isArray(info.tags) && info.tags.length) {
     card.append(el("div", "rmp-card-tags", info.tags.slice(0, 3).join(", ")));
   }
+  const courseBox = makeCourse(info, course);
+  if (courseBox.childNodes.length) card.append(courseBox);
 }
 
 function showCard(pill, name, info) {
@@ -271,9 +334,18 @@ function showCard(pill, name, info) {
   cardPill?.removeAttribute("aria-describedby");
   cardPill = pill;
   pill.setAttribute("aria-describedby", card.id);
-  fillCard(name, info);
+  const course = courseAbove(pill);
+  redrawCard = () => {
+    fillCard(name, info, course);
+    placeCard(pill);
+  };
   card.hidden = false;
+  redrawCard();
+  clearTimeout(courseTimer);
+  if (info.id) courseTimer = setTimeout(queueCourses, HOVER_MS, info.id);
+}
 
+function placeCard(pill) {
   // Below the pill, or above it when there isn't room.
   const p = pill.getBoundingClientRect();
   const c = card.getBoundingClientRect();
@@ -285,6 +357,7 @@ function showCard(pill, name, info) {
 
 function hideCard() {
   clearTimeout(hideTimer);
+  clearTimeout(courseTimer);
   if (card) card.hidden = true;
   cardPill?.removeAttribute("aria-describedby");
   cardPill = null;
@@ -368,6 +441,13 @@ async function start() {
     attributes: true, attributeFilter: ["title"]
   });
   chrome.storage.onChanged.addListener(async changes => {
+    let redraw = false;
+    for (const [key, { newValue }] of Object.entries(changes)) {
+      if (key !== "lookup" && !key.startsWith("courses:")) continue;
+      saved[key] = newValue;
+      redraw ||= key !== "lookup" || !!newValue?.pausedUntil;
+    }
+    if (redraw && cardPill) redrawCard();
     if (!Object.keys(changes).some(key => /^(added|fresh):/.test(key))) return;
     await loadRatings();
     apply();

@@ -93,3 +93,7 @@ a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
 
 .rmp-facts { margin-top: 11px; }
 .rmp-card-tags { margin-top: 2px; color: #55606e; }
+
+.rmp-course { margin-top: 10px; padding-top: 9px; border-top: 1px solid #dfe5ec; }
+.rmp-muted { color: #55606e; }
+.rmp-together { white-space: nowrap; }

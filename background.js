@@ -2,6 +2,7 @@
 // one request at a time. content.js queues the work in storage:
 //   "missing:<name>" -> { name, checked: time of the last search }
 //   "stale:<name>"   -> { id }, removed when done
+//   "courses:<id>"   -> { id }, then { id, checked, lastRated, courses }
 // Progress is in storage because Chrome can stop this worker at any moment.
 
 importScripts("names.js", "rmp.js");
@@ -15,9 +16,12 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 let running = false;
 
-// Missing ratings come first: they matter more than slightly old ones.
+// Course ratings come first: someone is looking at that card. Missing ratings
+// matter more than slightly old ones.
 function nextJob(saved, bundled) {
   const entries = Object.entries(saved);
+  const course = entries.find(([key, value]) => key.startsWith("courses:") && !value.checked);
+  if (course) return () => readCourses(course[0], course[1].id);
   const missing = entries.find(([key, value]) =>
     key.startsWith("missing:") &&
     !saved[key.replace("missing:", "added:")] &&
@@ -51,6 +55,14 @@ async function refresh(key, id) {
   const info = found ? RMP.fromProfile(html, id, name, RMPNames) : null;
   await storage.set({ [`fresh:${name}`]: { ...info, checked: RMP.today() } });
   await storage.remove(key);
+}
+
+async function readCourses(key, id) {
+  const [url, options] = RMP.reviewsRequest(id);
+  const res = await fetch(url, { ...options, credentials: "omit", signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`RateMyProfessors answered ${res.status}`);
+  const result = RMP.readReviews(await res.json());
+  await storage.set({ [key]: { id, checked: Date.now(), ...result } });
 }
 
 async function run() {
@@ -87,5 +99,5 @@ chrome.runtime.onMessage.addListener(message => {
 });
 chrome.storage.onChanged.addListener(changes => {
   if (Object.entries(changes).some(([key, { newValue }]) =>
-    /^(missing|stale):/.test(key) && newValue && !newValue.checked)) run();
+    /^(missing|stale|courses):/.test(key) && newValue && !newValue.checked)) run();
 });
