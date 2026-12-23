@@ -7,7 +7,7 @@ const RMP = require("../rmp.js");
 const FILE = path.join(__dirname, "..", "ratings.json");
 const GAP_MS = 1200; // stay under one request per second
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-let last = 0;
+let next = 0; // when the next request may start
 
 function load() {
   return JSON.parse(fs.readFileSync(FILE, "utf8"));
@@ -18,15 +18,15 @@ function save(ratings) {
   fs.renameSync(`${FILE}.tmp`, FILE);
 }
 
-// Returns null if the profile was removed. Tries once more if the connection
+// Returns null if the page was removed. Tries once more if the connection
 // fails, but never after a refusal.
-async function getProfile(id) {
+async function getPage(url, gap = GAP_MS) {
   for (let attempt = 1; ; attempt++) {
-    await sleep(Math.max(0, last + GAP_MS - Date.now()));
-    last = Date.now();
+    await sleep(Math.max(0, next - Date.now()));
+    next = Date.now() + gap;
     let res, html;
     try {
-      res = await fetch(RMP.profileUrl(id), { signal: AbortSignal.timeout(20000) });
+      res = await fetch(url, { signal: AbortSignal.timeout(20000) });
       html = await res.text();
     } catch (err) {
       if (attempt === 2) throw err;
@@ -38,4 +38,8 @@ async function getProfile(id) {
   }
 }
 
-module.exports = { load, save, getProfile };
+function getProfile(id) {
+  return getPage(RMP.profileUrl(id));
+}
+
+module.exports = { load, save, getPage, getProfile };

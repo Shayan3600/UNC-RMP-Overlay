@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const names = require("../names.js");
-const { fromSearch, fromProfile, readProfile, merge, isStale, today } = require("../rmp.js");
+const { fromSearch, fromProfile, readProfile, readDepartments, readSearchIds, merge, isStale, today } = require("../rmp.js");
 
 function page(...teachers) {
   const store = { unc: { __typename: "School", legacyId: 1232 }, other: { __typename: "School", legacyId: 5 } };
@@ -57,6 +57,13 @@ test("reads whose profile it is and who is similar", () => {
   assert.deepEqual([name, info.count, similar], ["Ann Lee", 9, [7]]);
   assert.equal(readProfile(html, 5), null);
   assert.equal(readProfile(page({ ...ann, numRatings: 0 }), 0).info, null);
+});
+
+test("reads departments and rated professors from a search page", () => {
+  const html = page(ann, { ...ann, numRatings: 0 }, { ...ann, school: { __ref: "other" } },
+    { __typename: "FilterOption", id: btoa("Department-11"), value: "computer science" });
+  assert.deepEqual(readDepartments(html), [{ id: 11, name: "computer science" }]);
+  assert.deepEqual(readSearchIds(html), [0]);
 });
 
 test("merges saved scores, preferring the newest", () => {

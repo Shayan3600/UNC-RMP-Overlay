@@ -52,6 +52,11 @@ const RMP = (() => {
     return info;
   }
 
+  function cleanName(teacher) {
+    return `${teacher.firstName} ${teacher.lastName}`.replace(/\s+/g, " ").trim()
+      .replace(/^((dr|prof|professor|mr|mrs|ms)\.? )+/i, "");
+  }
+
   function fits(name, teacher, names) {
     const index = names.buildIndex({ [`${teacher.firstName} ${teacher.lastName}`]: teacher });
     return teacher.numRatings > 0 && !!names.find(index, name);
@@ -75,11 +80,22 @@ const RMP = (() => {
   function readProfile(html, id) {
     const teacher = parseTeachers(html).find(t => t.legacyId === id);
     if (!teacher) return null;
-    const name = `${teacher.firstName} ${teacher.lastName}`
-      .replace(/^((dr|prof|professor|mr|mrs|ms)\.? )+/i, "").replace(/\s+/g, " ").trim();
+    const name = cleanName(teacher);
     const similar = Object.values(parseStore(html))
       .filter(item => item?.__typename === "RelatedTeacher").map(item => item.legacyId);
     return { name, info: teacher.numRatings > 0 ? toRating(teacher) : null, similar };
+  }
+
+  // UNC's departments on RateMyProfessors: [{ id, name }], from any search page.
+  function readDepartments(html) {
+    return Object.values(parseStore(html))
+      .filter(item => item?.__typename === "FilterOption" && /^Department-\d+$/.test(atob(item.id)))
+      .map(item => ({ id: Number(atob(item.id).split("-")[1]), name: item.value }));
+  }
+
+  // IDs of the rated UNC professors on a search page.
+  function readSearchIds(html) {
+    return parseTeachers(html).filter(t => t.numRatings > 0).map(t => t.legacyId);
   }
 
   // New scores replace old ones. Tags and department stay if the page has none.
@@ -108,7 +124,8 @@ const RMP = (() => {
     return all;
   }
 
-  return { searchUrl, profileUrl, today, fromSearch, fromProfile, readProfile, refreshed, isStale, merge };
+  return { searchUrl, profileUrl, today, fromSearch, fromProfile, readProfile,
+    readDepartments, readSearchIds, toRating, cleanName, refreshed, isStale, merge };
 })();
 
 if (typeof module !== "undefined") module.exports = RMP;

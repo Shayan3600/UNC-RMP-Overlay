@@ -41,7 +41,19 @@ The extension also refreshes ratings older than 30 days for professors you see o
 node tools/find_professors.js
 ```
 
-It opens one professor per department and follows the "Similar Professors" links to people who aren't in `ratings.json` yet. It never uses search. RateMyProfessors only links a few top-rated people per department, so this doesn't find everyone. The extension finds the rest as you browse classes.
+It opens one professor per department and follows the "Similar Professors" links to people who aren't in `ratings.json` yet. RateMyProfessors only links a few top-rated people per department, so this doesn't find everyone. The extension finds the rest as you browse classes.
+
+Add `--departments` to start from one search per department instead. That's about 100 searches, 5 seconds apart. RateMyProfessors asked us to go easy on search, so use it rarely.
+
+### Everyone at UNC
+```
+node tools/list_school.js
+node tools/list_school.js --merge
+```
+
+The first command lists every UNC professor on RateMyProfessors, 100 per request, and saves them to `all_professors.json`. It takes about 51 requests, 3 seconds apart. If it stops, run it again to continue from the last page. It then shows how many it found in each department and how many it would add or skip, by reason. The second command adds the new ones to `ratings.json`.
+
+To collect a fresh list, delete `all_professors.json` first. This uses search too, so run it rarely.
 
 ## Adding ratings in bulk
 To rebuild `ratings.json` from a CSV of RateMyProfessors data:

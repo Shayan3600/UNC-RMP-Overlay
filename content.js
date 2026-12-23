@@ -186,48 +186,72 @@ let card = null;
 let cardPill = null;
 let hideTimer = 0;
 
-// How many 5s, 4s, 3s, 2s and 1s, like the chart on RateMyProfessors.
-function makeSpread(spread) {
-  const most = Math.max(...spread);
-  const table = el("div", "rmp-spread");
+function svg(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+// A ring split by how many 5s, 4s, 3s, 2s and 1s there are, clockwise from the
+// top, with the score in the middle and the counts beside it.
+function makeRing(score, spread) {
+  const total = spread.reduce((sum, amount) => sum + amount, 0);
+  const several = spread.filter(amount => amount > 0).length > 1;
+  const ring = svg("svg", { viewBox: "4 4 104 104", width: 112, height: 112, "aria-hidden": true });
+  const key = el("div", "rmp-key");
+  let start = 0;
   for (let stars = 5; stars >= 1; stars--) {
     const amount = spread[stars - 1];
-    const track = el("div", "rmp-track");
-    const bar = el("div", `rmp-bar rmp-${tier({ avgRating: stars })}`);
-    bar.style.width = `${(amount / most) * 100}%`;
-    track.append(bar);
-    table.append(el("div", "", stars), track, el("div", "rmp-amount", amount));
+    const share = (amount / total) * 100;
+    if (amount) {
+      // pathLength makes the whole circle 100 long. The gap is left out of each part.
+      ring.append(svg("circle", {
+        class: `rmp-part rmp-stars-${stars}`, cx: 56, cy: 56, r: 42.5, pathLength: 100,
+        "stroke-dasharray": several ? `${Math.max(share - 0.8, 0.4)} 100` : "none",
+        "stroke-dashoffset": -start, transform: "rotate(-90 56 56)"
+      }));
+    }
+    start += share;
+    key.append(el("i", `rmp-stars-${stars}`), el("span", "", `${stars} star${stars > 1 ? "s" : ""}`),
+      el("span", "rmp-amount", amount));
   }
-  return table;
+  const text = svg("text", { class: "rmp-ring-score", x: 56, y: 65, "text-anchor": "middle" });
+  text.textContent = score;
+  ring.append(text);
+  const chart = el("div", "rmp-chart");
+  chart.append(ring, key);
+  return chart;
 }
 
 function makeFact(value, label) {
-  const fact = el("div");
+  const fact = el("span");
   fact.append(el("b", "", value), ` ${label}`);
   return fact;
 }
 
 // Everything except avgRating is optional in ratings.json.
 function fillCard(name, info) {
-  const score = el("div", `rmp-card-score rmp-${tier(info)}`, info.avgRating.toFixed(1));
+  const score = info.avgRating.toFixed(1);
+  const hasSpread = Array.isArray(info.spread) && Math.max(...info.spread) > 0;
   const who = el("div");
   who.append(el("div", "rmp-card-name", name));
   if (info.department) who.append(el("div", "", info.department));
   if (typeof info.count === "number") who.append(el("div", "", countText(info)));
   const top = el("div", "rmp-card-top");
-  top.append(score, who);
+  if (!hasSpread) top.append(el("div", `rmp-card-score rmp-${tier(info)}`, score));
+  top.append(who);
   card.replaceChildren(top);
-
-  if (Array.isArray(info.spread) && Math.max(...info.spread) > 0) card.append(makeSpread(info.spread));
+  if (hasSpread) card.append(makeRing(score, info.spread));
 
   const facts = el("div", "rmp-facts");
   if (typeof info.wouldTakeAgain === "number" && info.wouldTakeAgain >= 0) {
     facts.append(makeFact(`${Math.round(info.wouldTakeAgain)}%`, "would take again"));
   }
   if (typeof info.difficulty === "number") {
+    if (facts.childNodes.length) facts.append(", ");
     facts.append(makeFact(info.difficulty.toFixed(1), "difficulty"));
   }
-  if (facts.children.length) card.append(facts);
+  if (facts.childNodes.length) card.append(facts);
   if (Array.isArray(info.tags) && info.tags.length) {
     card.append(el("div", "rmp-card-tags", info.tags.slice(0, 3).join(", ")));
   }
