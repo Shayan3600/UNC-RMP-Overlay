@@ -104,7 +104,7 @@ const RMP = (() => {
   function reviewsRequest(id) {
     const query = `query ($id: ID!) { node(id: $id) { ... on Teacher {
       ratings(first: 1000) { edges { node {
-        class clarityRating helpfulRating difficultyRating date
+        class clarityRating helpfulRating difficultyRating
       } } }
     } } }`;
     return [`${SITE}/graphql`, {
@@ -122,7 +122,7 @@ const RMP = (() => {
     return parts && { subject: parts[1], number: parts[2] + parts[3].replace("H", "") };
   }
 
-  // Totals per course: { lastRated, courses: { "ECON 101": [count, scores, difficulties] } }
+  // Totals per course: { courses: { "ECON 101": [count, scores, difficulties] } }
   function readReviews(answer) {
     if (answer.errors || !answer.data) throw new Error("RateMyProfessors' data has changed");
     const reviews = (answer.data.node?.ratings.edges || []).map(edge => edge.node);
@@ -135,8 +135,7 @@ const RMP = (() => {
       totals[1] += (review.clarityRating + review.helpfulRating) / 2; // RMP's own formula
       totals[2] += review.difficultyRating;
     }
-    const lastRated = reviews.map(review => review.date.slice(0, 10)).sort().pop() || "";
-    return { lastRated, courses };
+    return { courses };
   }
 
   // True for no subject and for short forms and typos like "ECN" or "COMPSCI".
@@ -159,6 +158,36 @@ const RMP = (() => {
     }
     const [count, scores, difficulties] = sum;
     return count ? { count, avgRating: scores / count, difficulty: difficulties / count } : null;
+  }
+
+  // Everyone's totals in each course, from courses.json. Unlike courseRating,
+  // subjects must match exactly here: "CHEM 101" and "101" aren't "ECON 101".
+  function totalsByCourse(professors) {
+    const all = new Map();
+    for (const { courses } of Object.values(professors)) {
+      for (const [course, [count, scores]] of Object.entries(courses)) {
+        const totals = all.get(course) || { count: 0, scores: 0, professors: 0 };
+        totals.count += count;
+        totals.scores += scores;
+        totals.professors += 1;
+        all.set(course, totals);
+      }
+    }
+    return all;
+  }
+
+  // The average of everyone else who taught the course.
+  function othersRating(all, professors, id, name) {
+    const { subject, number } = parseCourse(name);
+    const course = `${subject} ${number}`;
+    const totals = all.get(course);
+    if (!totals) return null;
+    const [ownCount, ownScores] = professors[id]?.courses[course] || [0, 0];
+    const count = totals.count - ownCount;
+    return count ? {
+      count, avgRating: (totals.scores - ownScores) / count,
+      professors: totals.professors - (ownCount ? 1 : 0)
+    } : null;
   }
 
   // New scores replace old ones. Tags and department stay if the page has none.
@@ -189,7 +218,8 @@ const RMP = (() => {
 
   return { searchUrl, profileUrl, today, fromSearch, fromProfile, readProfile,
     readDepartments, readSearchIds, toRating, cleanName, refreshed, isStale, merge,
-    reviewsRequest, readReviews, courseRating };
+    reviewsRequest, readReviews, sameSubject, courseRating,
+    totalsByCourse, othersRating };
 })();
 
 if (typeof module !== "undefined") module.exports = RMP;

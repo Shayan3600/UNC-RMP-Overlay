@@ -29,7 +29,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "ratings.json"
+        "ratings.json",
+        "courses.json"
       ],
       "matches": [
         "https://pa.cc.unc.edu/*",

@@ -18,6 +18,8 @@ const COURSES_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 let index = null;
 let scheduled = false;
 let saved = {}; // what the extension has stored in the browser
+let courseData = { updated: "", professors: {} }; // courses.json
+let courseTotals = new Map();
 const recorded = new Set();
 
 function el(tag, className, text) {
@@ -36,6 +38,17 @@ async function loadRatings() {
   saved = await chrome.storage.local.get(null);
   const all = Object.entries(RMP.merge(bundled, saved));
   index = RMPNames.buildIndex(Object.fromEntries(all.map(([key, info]) => [key, { ...info, key }])));
+}
+
+// Course ratings are extra, so the scores still work without them.
+async function loadCourses() {
+  try {
+    const res = await fetch(chrome.runtime.getURL("courses.json"));
+    courseData = await res.json();
+    courseTotals = RMP.totalsByCourse(courseData.professors);
+  } catch (err) {
+    console.warn("[RMP] Could not load courses.json", err);
+  }
 }
 
 // Queues work for background.js. One storage key per name, so several tabs or
@@ -250,17 +263,43 @@ function makeFact(value, label) {
   return fact;
 }
 
-function isWaiting(result) {
-  return !result?.checked && !(saved.lookup?.pausedUntil > Date.now());
+// One professor's ratings by course: looked up, or from courses.json if newer.
+function coursesFor(id) {
+  const looked = saved[`courses:${id}`];
+  const bundled = courseData.professors[id];
+  const checked = Date.parse(courseData.updated);
+  if (bundled && !(looked?.checked > checked)) return { ...bundled, checked };
+  return looked?.checked ? looked : null;
 }
 
-// The professor's average in this course, and when they were last rated.
-// background.js looks these up the first time a card is open.
+// "0.6 above the other 33 professors (3.3)"
+function makeComparison(info, course, rating) {
+  const others = RMP.othersRating(courseTotals, courseData.professors, info.id, course);
+  if (rating.count < FEW_RATINGS || !(others?.count >= FEW_RATINGS)) return null;
+  const average = others.avgRating.toFixed(1);
+  // Subtract the rounded scores, so the numbers on the card add up.
+  const difference = (rating.avgRating.toFixed(1) - average).toFixed(1);
+  const who = others.professors === 1 ? "the other professor"
+    : `the other ${others.professors} professors`;
+  const line = el("div");
+  if (Number(difference) === 0) {
+    line.append(el("b", "", "Same"), ` as ${who} (${average})`);
+  } else {
+    const above = difference > 0;
+    line.append(el("b", above ? "rmp-above" : "rmp-below",
+      `${Math.abs(difference).toFixed(1)} ${above ? "above" : "below"}`), ` ${who} (${average})`);
+  }
+  return line;
+}
+
+// The professor's average in this course and how that compares. background.js
+// looks up professors who aren't in courses.json.
 function makeCourse(info, course) {
   const box = el("div", "rmp-course");
-  const result = saved[`courses:${info.id}`];
-  if (!info.id || !result?.checked) {
-    if (info.id && course && isWaiting(result)) box.append(`Checking ${course} ratings\u2026`);
+  const result = info.id && coursesFor(info.id);
+  if (!result) {
+    const paused = saved.lookup?.pausedUntil > Date.now();
+    if (info.id && course && !paused) box.append(`Checking ${course} ratings\u2026`);
     return box;
   }
   if (course) {
@@ -274,18 +313,15 @@ function makeCourse(info, course) {
       line.append(`No ratings for ${course} yet`);
     }
     box.append(line);
-  }
-  if (result.lastRated) {
-    const month = new Date(result.lastRated).toLocaleDateString("en-US",
-      { month: "short", year: "numeric", timeZone: "UTC" });
-    box.append(el("div", "rmp-muted", `Last rated ${month}`));
+    const comparison = rating && makeComparison(info, course, rating);
+    if (comparison) box.append(comparison);
   }
   return box;
 }
 
 function queueCourses(id) {
   const key = `courses:${id}`;
-  if (saved[key]?.checked > Date.now() - COURSES_STALE_MS) return;
+  if (coursesFor(id)?.checked > Date.now() - COURSES_STALE_MS) return;
   chrome.storage.local.set({ [key]: { id } })
     .catch(err => console.warn("[RMP] Could not queue a lookup", err));
 }
@@ -342,7 +378,7 @@ function showCard(pill, name, info) {
   card.hidden = false;
   redrawCard();
   clearTimeout(courseTimer);
-  if (info.id) courseTimer = setTimeout(queueCourses, HOVER_MS, info.id);
+  if (info.id && course) courseTimer = setTimeout(queueCourses, HOVER_MS, info.id);
 }
 
 function placeCard(pill) {
@@ -425,7 +461,7 @@ function scheduleApply() {
 
 async function start() {
   try {
-    await loadRatings();
+    await Promise.all([loadRatings(), loadCourses()]);
   } catch (err) {
     console.error("[RMP] Could not load ratings. Is ratings.json valid JSON?", err);
     return;

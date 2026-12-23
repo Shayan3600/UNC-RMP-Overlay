@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const names = require("../names.js");
-const { fromSearch, fromProfile, readProfile, readDepartments, readSearchIds, readReviews, courseRating, merge, isStale, today } = require("../rmp.js");
+const { fromSearch, fromProfile, readProfile, readDepartments, readSearchIds, readReviews, courseRating, totalsByCourse, othersRating, merge, isStale, today } = require("../rmp.js");
 
 function page(...teachers) {
   const store = { unc: { __typename: "School", legacyId: 1232 }, other: { __typename: "School", legacyId: 5 } };
@@ -100,15 +100,14 @@ test("data is stale after 30 days, or when its age is unknown", () => {
 });
 
 test("averages one professor's reviews by course", () => {
-  const review = (name, score, date) => ({ node: { class: name, clarityRating: score,
-    helpfulRating: score, difficultyRating: 3, date } });
-  const { lastRated, courses } = readReviews({ data: { node: { ratings: { edges: [
-    review("ECON101", 5, "2024-01-02 03:04:05 +0000 UTC"), review("101", 4, "2026-05-06 03:04:05 +0000 UTC"),
-    review("Econ 101H", 3, "2020-01-01"), review("ECN101", 2, "2020-01-01"),
-    review("ENGL101", 1, "2020-01-01"), review("ECON101L", 1, "2020-01-01"),
-    review("ECON055", 4, "2020-01-01"), review("", 1, "2020-01-01")
+  const review = (name, score) => ({ node: { class: name, clarityRating: score,
+    helpfulRating: score, difficultyRating: 3 } });
+  const { courses } = readReviews({ data: { node: { ratings: { edges: [
+    review("ECON101", 5), review("101", 4),
+    review("Econ 101H", 3), review("ECN101", 2),
+    review("ENGL101", 1), review("ECON101L", 1),
+    review("ECON055", 4), review("", 1)
   ] } } } });
-  assert.equal(lastRated, "2026-05-06");
   assert.deepEqual(courseRating(courses, "ECON 101"), { count: 4, avgRating: 3.5, difficulty: 3 });
   assert.equal(courseRating(courses, "ECON 101L").count, 1);
   assert.equal(courseRating(courses, "ECON 55").count, 1);
@@ -117,5 +116,18 @@ test("averages one professor's reviews by course", () => {
 
 test("reports an error answer instead of saving it", () => {
   assert.throws(() => readReviews({ errors: [{ message: "no" }] }));
-  assert.deepEqual(readReviews({ data: { node: null } }), { lastRated: "", courses: {} });
+  assert.deepEqual(readReviews({ data: { node: null } }), { courses: {} });
+});
+
+test("compares with everyone else in exactly that course", () => {
+  const professors = {
+    1: { courses: { "ECON 101": [10, 50, 0], " 101": [90, 90, 0] } },
+    2: { courses: { "ECON 101": [4, 12, 0], "CHEM 101": [50, 50, 0] } },
+    3: { courses: { "ECON 101": [6, 12, 0] } }
+  };
+  const all = totalsByCourse(professors);
+  assert.deepEqual(othersRating(all, professors, 1, "ECON 101"), { count: 10, avgRating: 2.4, professors: 2 });
+  assert.equal(othersRating(all, professors, 99, "ECON 101H").professors, 3);
+  assert.equal(othersRating(all, professors, 2, "CHEM 101"), null);
+  assert.equal(othersRating(all, professors, 1, "ART 1"), null);
 });

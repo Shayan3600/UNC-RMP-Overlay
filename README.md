@@ -4,7 +4,16 @@ This extension adds RateMyProfessor ratings directly to the UNC Chapel Hill clas
 The goal is to make course planning easier by keeping everything in one place, so you don’t have to switch between tabs or manually search for professors. The extension runs entirely in the browser and only displays information for supported UNC class pages.
 
 ## Course ratings
-Hovering over a score also shows the professor's average in that course, such as "ECON 101: 3.9 from 308 ratings", and when they were last rated. The extension makes one request per professor for this and saves the totals for 30 days. Students type course names themselves, so it matches on the number, counts honors sections with the regular course, and leaves out reviews that name another subject.
+Hovering over a score also shows the professor's average in that course, such as "ECON 101: 3.9 from 308 ratings", and how that compares with everyone else who has taught it. The comparison needs at least 5 ratings on each side, and includes professors who have since left.
+
+These come from `courses.json`. For professors who aren't in it, or when it's over 30 days old, the extension makes one request and saves the totals for 30 days. To update the file:
+
+```
+node tools/list_courses.js
+node tools/list_courses.js --build
+```
+
+The first command takes about 51 requests, 3 seconds apart. It uses search, so run it rarely, and delete `all_courses.json` first to start fresh. Students type course names themselves, so the second command turns "BIO101" and a biology professor's "101" into BIOL 101. Honors sections count with the regular course.
 
 ## Reading the ratings
 - **Green** is 4.0 and up, **amber** is 3.0 to 3.9, **red** is below 3.0.

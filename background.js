@@ -2,7 +2,7 @@
 // one request at a time. content.js queues the work in storage:
 //   "missing:<name>" -> { name, checked: time of the last search }
 //   "stale:<name>"   -> { id }, removed when done
-//   "courses:<id>"   -> { id }, then { id, checked, lastRated, courses }
+//   "courses:<id>"   -> { id }, then { id, checked, courses }
 // Progress is in storage because Chrome can stop this worker at any moment.
 
 importScripts("names.js", "rmp.js");
