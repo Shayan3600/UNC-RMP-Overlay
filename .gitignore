@@ -1,0 +1,4 @@
+__pycache__/
+*.csv
+all_professors.json
+all_courses.json

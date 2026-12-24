@@ -1,0 +1,101 @@
+/* Everything is prefixed with rmp- so it can't clash with UNC's styles. */
+
+[data-rmp-cell]:not(td, dd) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+
+[data-rmp-cell] > :not(.rmp-group) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rmp-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  max-width: 100%;
+}
+
+:is(td, dd) > .rmp-group { margin-top: 2px; }
+
+a.rmp-pill {
+  max-width: 100%;
+  overflow: hidden;
+  color: #4a4a4a;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.rmp-pill:visited { color: #4a4a4a; }
+a.rmp-pill:hover { text-decoration: underline; }
+a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
+
+.rmp-high { background: #0f7551; color: #fff; }
+.rmp-mid { background: #ffd24d; color: #332100; }
+.rmp-low { background: #ad2b2b; color: #fff; }
+.rmp-few { background: #dfe5ec; color: #333; } /* too few ratings to judge */
+
+.rmp-score { display: inline-block; padding: 0 7px; border-radius: 9px; }
+
+.rmp-card {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  width: 270px;
+  padding: 15px 16px 14px;
+  border: 1px solid #c9d3de;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 3px 10px rgba(19, 41, 75, 0.16);
+  color: #1a1a1a;
+  font: 13px/18px Arial, sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: normal;
+}
+
+.rmp-card[hidden] { display: none; }
+
+.rmp-card-top { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.rmp-card-score { flex: none; width: 56px; border-radius: 50%; font-size: 22px; font-weight: 700; line-height: 56px; text-align: center; }
+.rmp-card-name { font-size: 15px; font-weight: 700; }
+
+.rmp-chart { display: flex; align-items: center; gap: 18px; margin-top: 12px; }
+.rmp-chart svg { flex: none; }
+.rmp-part { fill: none; stroke: currentColor; stroke-width: 19; }
+.rmp-ring-score { fill: #1a1a1a; font-size: 26px; font-weight: 700; }
+
+.rmp-key {
+  display: grid;
+  grid-template-columns: 11px auto auto;
+  align-items: center;
+  gap: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+.rmp-key i { width: 11px; height: 11px; border-radius: 50%; background: currentColor; }
+.rmp-amount { text-align: right; }
+
+.rmp-stars-5 { color: #0f7551; }
+.rmp-stars-4 { color: #86c46b; }
+.rmp-stars-3 { color: #ffd24d; }
+.rmp-stars-2 { color: #ec7d2d; }
+.rmp-stars-1 { color: #ad2b2b; }
+
+.rmp-facts { margin-top: 11px; }
+.rmp-card-tags { margin-top: 2px; color: #55606e; }
+
+.rmp-course { margin-top: 10px; padding-top: 9px; border-top: 1px solid #dfe5ec; }
+.rmp-muted { color: #55606e; }
+.rmp-together { white-space: nowrap; }
+.rmp-above { color: #0f7551; }
+.rmp-below { color: #ad2b2b; }

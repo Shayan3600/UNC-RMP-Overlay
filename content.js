@@ -1,118 +1,453 @@
-//Displays the data from RMP on the class search page, with a star icon behind it, doubling as a hyperlink to a RMP search of the instructors name.
+// Shows RateMyProfessors ratings under instructor names in UNC class search/cart.
+// Each rating is a link to RMP, with a details card on hover or keyboard focus.
 
+// UNC marks the visible copy of a name with aria-hidden="false". Older pages
+// used p[title]. Titles we add ourselves are not a source.
+const TITLED = "p[title]:not([data-rmp-title])";
+const NAME_SOURCES = `[aria-hidden="false"], ${TITLED}`;
+const LABELED_CELLS = "td, dd"; // table when wide, cards when narrow
+const GRID_CELLS = "div[role='cell'], div[class*='MuiGrid-item']";
+const INSTRUCTOR_LABEL = /^\s*instructors?(\(s\))?\s*:?\s*$/i;
+const COLUMN_TOLERANCE_PX = 24;
+const FEW_RATINGS = 5;
+// "Intro to Economics | ECON 101" in search, "ECON 101: INTRO" in the cart.
+const COURSE_TITLE = /(?:^|\|)\s*([A-Z]{3,4})\W{0,3}(\d{1,3}[A-Z]{0,2})\s*(?::|$)/;
+const HOVER_MS = 400; // don't look up courses for cards passed over quickly
+const COURSES_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 
-
-let LOOKUP = null;
+let index = null;
 let scheduled = false;
+let saved = {}; // what the extension has stored in the browser
+let courseData = { updated: "", professors: {} }; // courses.json
+let courseTotals = new Map();
+const recorded = new Set();
 
-console.log("[RMP] loaded on:", location.href, "top?", window === window.top);
-
-function norm(s) {
-  return (s || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z\s'-]/g, "")
-    .replace(/\s+/g, " ");
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
 }
 
-function looksLikeName(s) {
-  return /^[A-Za-z]+(?:[-'][A-Za-z]+)?\s+[A-Za-z]+(?:[-'][A-Za-z]+)?$/.test((s || "").trim());
-}
+/* ---------- Ratings ---------- */
 
-async function loadLookup() {
-  if (LOOKUP) return LOOKUP;
+// Bundled ratings plus the ones looked up, refreshed or typed in since.
+async function loadRatings() {
   const res = await fetch(chrome.runtime.getURL("ratings.json"));
-  LOOKUP = await res.json();
-  console.log("[RMP] ratings.json keys =", Object.keys(LOOKUP).length);
-  return LOOKUP;
+  const bundled = await res.json();
+  saved = await chrome.storage.local.get(null);
+  const all = Object.entries(RMP.merge(bundled, saved));
+  index = RMPNames.buildIndex(Object.fromEntries(all.map(([key, info]) => [key, { ...info, key }])));
 }
 
-function findByPrefix(lookup, fullName) {
-  const k = norm(fullName);
-  if (lookup[k]) return lookup[k];
-  for (const key of Object.keys(lookup)) {
-    if (key.startsWith(k)) return lookup[key];
+// Course ratings are extra, so the scores still work without them.
+async function loadCourses() {
+  try {
+    const res = await fetch(chrome.runtime.getURL("courses.json"));
+    courseData = await res.json();
+    courseTotals = RMP.totalsByCourse(courseData.professors);
+  } catch (err) {
+    console.warn("[RMP] Could not load courses.json", err);
   }
-  return null;
 }
 
-function rmpSearchUrl(name) {
-  return "https://www.ratemyprofessors.com/search/professors/?q=" +
-    encodeURIComponent(name + " UNC Chapel Hill");
+// Queues work for background.js. One storage key per name, so several tabs or
+// frames can save at once.
+function queue(key, value) {
+  if (saved[key] || recorded.has(key)) return;
+  recorded.add(key);
+  chrome.storage.local.set({ [key]: value })
+    .catch(err => console.warn("[RMP] Could not queue a lookup", err));
 }
 
-function makePill(text, href, title) {
-  const a = document.createElement("a");
-  a.href = href;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  a.textContent = text;
-  a.title = title || "";
-
-  // pill styling
-  a.style.display = "inline-flex";
-  a.style.alignItems = "center";
-  a.style.justifyContent = "center";
-  a.style.whiteSpace = "nowrap";
-  a.style.textDecoration = "none";
-
-  a.style.padding = "2px 8px";
-  a.style.borderRadius = "999px";
-  a.style.border = "1px solid rgba(0,0,0,0.18)";
-  a.style.background = "rgba(255,255,255,0.70)";
-  a.style.fontSize = "12px";
-  a.style.lineHeight = "16px";
-
-  return a;
+function queueLookup(name, info) {
+  if (!info) {
+    const key = RMPNames.norm(name);
+    if (!saved[`added:${key}`]) queue(`missing:${key}`, { name });
+  } else if (info.id && (!info.spread || RMP.isStale(info.updated)) &&
+      RMP.isStale(saved[`fresh:${info.key}`]?.checked)) {
+    queue(`stale:${info.key}`, { id: info.id });
+  }
 }
 
-function injectOne(nameSpan, lookup) {
-  const name = nameSpan.textContent.trim();
-  if (!looksLikeName(name)) return;
+/* ---------- Finding instructor cells ---------- */
 
-  // The cell container around the instructor name
-  const instructorCell =
-    nameSpan.closest("dd") ||
-    nameSpan.closest("td") ||
-    nameSpan.closest("div[role='cell']") ||
-    nameSpan.closest("div[class*='MuiGrid-item']") ||
-    nameSpan.parentElement;
+// Positions of every visible "Instructor" heading in a grid layout.
+function instructorHeadings() {
+  const rects = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!INSTRUCTOR_LABEL.test(node.data)) continue;
+    if (node.parentElement.closest("dt, th")) continue; // handled in isInstructorCell
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rect = range.getBoundingClientRect();
+    if (rect.width) rects.push(rect);
+  }
+  return rects;
+}
 
-  if (!instructorCell) return;
+function isInstructorCell(cell, source, headings) {
+  if (cell.tagName === "DD") {
+    let label = cell.previousElementSibling;
+    while (label && label.tagName !== "DT") label = label.previousElementSibling;
+    if (label) return INSTRUCTOR_LABEL.test(label.textContent);
+  }
+  if (cell.tagName === "TD") {
+    const ths = [...(cell.closest("table")?.querySelectorAll("th") || [])];
+    if (ths.length) {
+      return ths.some(th => th.cellIndex === cell.cellIndex &&
+        INSTRUCTOR_LABEL.test(th.textContent));
+    }
+  }
+  // Grid layouts don't link cells to headings, so compare positions with the
+  // nearest heading above. Earlier ones may belong to a different layout.
+  const rect = source.getBoundingClientRect();
+  const nearest = headings
+    .filter(h => h.bottom <= rect.top)
+    .reduce((best, h) => (!best || h.bottom > best.bottom ? h : best), null);
+  return !!nearest && Math.abs(nearest.left - rect.left) <= COLUMN_TOLERANCE_PX;
+}
 
-  // avoid duplicates
-  if (instructorCell.querySelector("[data-rmp-pill='1']")) return;
+// The course an element is listed under, like "ECON 101": the last title above it.
+function courseAbove(node) {
+  let course = "";
+  // UNC splits some titles into several text nodes, so read whole elements.
+  for (const element of document.body.querySelectorAll("*")) {
+    if (!(element.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+    if (element.childElementCount || !element.textContent) continue;
+    const match = element.textContent.match(COURSE_TITLE);
+    if (match && !element.closest("td, dd, script, style, [data-rmp]")) {
+      course = `${match[1]} ${match[2]}`;
+    }
+  }
+  return course;
+}
 
-  const info = findByPrefix(lookup, name);
+// Map of cell -> instructor names in it.
+function findInstructors() {
+  const headings = instructorHeadings();
+  const cells = new Map();
+  for (const source of document.querySelectorAll(NAME_SOURCES)) {
+    if (source.closest("[data-rmp]")) continue;
+    if (source.parentElement.closest(TITLED)) continue; // the title covers it
+    const titled = source.matches(TITLED);
+    let names = RMPNames.parse(titled ? source.title : source.textContent);
+    if (!names.length) continue;
+    const cell = source.closest(LABELED_CELLS) ||
+      source.closest(GRID_CELLS) || source.parentElement;
+    // Outside a known instructor column, only trust names we have ratings for.
+    if (!isInstructorCell(cell, source, headings)) {
+      names = names.filter(n => RMPNames.find(index, n));
+      if (!names.length) continue;
+    }
+    if (!cells.has(cell)) cells.set(cell, new Set());
+    names.forEach(n => cells.get(cell).add(n));
+  }
+  return cells;
+}
 
-  let text = "⭐ —";
-  if (info && typeof info.avgRating === "number") {
-    const count = (typeof info.count === "number") ? info.count : null;
-    text = `⭐ ${info.avgRating.toFixed(1)}${count != null ? ` (${count})` : ""}`;
+/* ---------- Rating pill ---------- */
+
+function hasRating(info) {
+  return !!info && typeof info.avgRating === "number" && info.avgRating > 0 && info.count !== 0;
+}
+
+function hasFewRatings(info) {
+  return typeof info.count === "number" && info.count < FEW_RATINGS;
+}
+
+function tier(info) {
+  if (hasFewRatings(info)) return "few";
+  if (info.avgRating >= 4) return "high";
+  return info.avgRating >= 3 ? "mid" : "low";
+}
+
+function rmpUrl(name, info) {
+  if (info && /^\d+$/.test(String(info.id))) return RMP.profileUrl(info.id);
+  return RMP.searchUrl(name);
+}
+
+// "100+" when ratings.json only knows the first 100.
+function shortCount(info) {
+  return `${info.count}${info.countIsMinimum ? "+" : ""}`;
+}
+
+function countText(info) {
+  return `${shortCount(info)} rating${info.count === 1 ? "" : "s"}`;
+}
+
+// Reads like part of UNC's page: "4.6 (80)", or "4.6 Smith" in shared cells,
+// where the column is too narrow for both.
+function makePill(name, showName) {
+  const info = RMPNames.find(index, name);
+  const lastName = name.split(" ").pop();
+  const pill = el("a", "rmp-pill");
+  pill.href = rmpUrl(name, info);
+  pill.target = "_blank";
+  pill.rel = "noopener noreferrer";
+
+  queueLookup(name, info);
+  if (!hasRating(info)) {
+    pill.classList.add("rmp-none");
+    pill.textContent = showName ? `– ${lastName}` : "No ratings";
+    pill.title = `Search RateMyProfessors for ${name}`;
+    pill.setAttribute("aria-label", `${name}: no ratings found. ${pill.title}`);
+    return pill;
   }
 
-  const pill = makePill(text, rmpSearchUrl(name), `Open RateMyProfessors for ${name}`);
-  pill.setAttribute("data-rmp-pill", "1");
+  const score = info.avgRating.toFixed(1);
+  const hasCount = typeof info.count === "number";
+  pill.append(el("b", `rmp-score rmp-${tier(info)}`, score));
+  if (showName) pill.append(` ${lastName}`);
+  else if (hasCount) pill.append(` (${shortCount(info)})`);
+  pill.setAttribute("aria-label",
+    `${name}: ${score} out of 5${hasCount ? `, ${countText(info)}` : ""}. Opens RateMyProfessors`);
 
-  // Make the cell behave like a vertical stack: name on top, pill under it
-  instructorCell.style.display = "flex";
-  instructorCell.style.flexDirection = "column";
-  instructorCell.style.alignItems = "flex-start";
-  instructorCell.style.gap = "4px";
-
-  // Design for a cleaner display of the new information
-  nameSpan.style.whiteSpace = "nowrap";
-  nameSpan.style.maxWidth = "100%";
-  nameSpan.style.overflow = "hidden";
-  nameSpan.style.textOverflow = "ellipsis";
-
-  instructorCell.appendChild(pill);
+  pill.addEventListener("mouseenter", () => showCard(pill, name, info));
+  pill.addEventListener("focus", () => showCard(pill, name, info));
+  pill.addEventListener("mouseleave", hideCardSoon);
+  pill.addEventListener("blur", hideCardSoon);
+  return pill;
 }
 
-async function apply() {
-  const lookup = await loadLookup();
-  const spans = [...document.querySelectorAll('span[aria-hidden="false"]')];
-  spans.forEach(s => injectOne(s, lookup));
+/* ---------- Details card (one, shared by all pills) ---------- */
+
+let card = null;
+let cardPill = null;
+let hideTimer = 0;
+let courseTimer;
+let redrawCard;
+
+function svg(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+// A ring split by how many 5s, 4s, 3s, 2s and 1s there are, clockwise from the
+// top, with the score in the middle and the counts beside it.
+function makeRing(score, spread) {
+  const total = spread.reduce((sum, amount) => sum + amount, 0);
+  const several = spread.filter(amount => amount > 0).length > 1;
+  const ring = svg("svg", { viewBox: "4 4 104 104", width: 112, height: 112, "aria-hidden": true });
+  const key = el("div", "rmp-key");
+  let start = 0;
+  for (let stars = 5; stars >= 1; stars--) {
+    const amount = spread[stars - 1];
+    const share = (amount / total) * 100;
+    if (amount) {
+      // pathLength makes the whole circle 100 long. The gap is left out of each part.
+      ring.append(svg("circle", {
+        class: `rmp-part rmp-stars-${stars}`, cx: 56, cy: 56, r: 42.5, pathLength: 100,
+        "stroke-dasharray": several ? `${Math.max(share - 0.8, 0.4)} 100` : "none",
+        "stroke-dashoffset": -start, transform: "rotate(-90 56 56)"
+      }));
+    }
+    start += share;
+    key.append(el("i", `rmp-stars-${stars}`), el("span", "", `${stars} star${stars > 1 ? "s" : ""}`),
+      el("span", "rmp-amount", amount));
+  }
+  const text = svg("text", { class: "rmp-ring-score", x: 56, y: 65, "text-anchor": "middle" });
+  text.textContent = score;
+  ring.append(text);
+  const chart = el("div", "rmp-chart");
+  chart.append(ring, key);
+  return chart;
+}
+
+function makeFact(value, label) {
+  const fact = el("span");
+  fact.append(el("b", "", value), ` ${label}`);
+  return fact;
+}
+
+// One professor's ratings by course: looked up, or from courses.json if newer.
+function coursesFor(id) {
+  const looked = saved[`courses:${id}`];
+  const bundled = courseData.professors[id];
+  const checked = Date.parse(courseData.updated);
+  if (bundled && !(looked?.checked > checked)) return { ...bundled, checked };
+  return looked?.checked ? looked : null;
+}
+
+// "0.6 above the other 33 professors (3.3)"
+function makeComparison(info, course, rating) {
+  const others = RMP.othersRating(courseTotals, courseData.professors, info.id, course);
+  if (rating.count < FEW_RATINGS || !(others?.count >= FEW_RATINGS)) return null;
+  const average = others.avgRating.toFixed(1);
+  // Subtract the rounded scores, so the numbers on the card add up.
+  const difference = (rating.avgRating.toFixed(1) - average).toFixed(1);
+  const who = others.professors === 1 ? "the other professor"
+    : `the other ${others.professors} professors`;
+  const line = el("div");
+  if (Number(difference) === 0) {
+    line.append(el("b", "", "Same"), ` as ${who} (${average})`);
+  } else {
+    const above = difference > 0;
+    line.append(el("b", above ? "rmp-above" : "rmp-below",
+      `${Math.abs(difference).toFixed(1)} ${above ? "above" : "below"}`), ` ${who} (${average})`);
+  }
+  return line;
+}
+
+// The professor's average in this course and how that compares. background.js
+// looks up professors who aren't in courses.json.
+function makeCourse(info, course) {
+  const box = el("div", "rmp-course");
+  const result = info.id && coursesFor(info.id);
+  if (!result) {
+    const paused = saved.lookup?.pausedUntil > Date.now();
+    if (info.id && course && !paused) box.append(`Checking ${course} ratings\u2026`);
+    return box;
+  }
+  if (course) {
+    const rating = RMP.courseRating(result.courses, course);
+    const line = el("div", rating?.count >= FEW_RATINGS ? "" : "rmp-muted");
+    if (rating) {
+      line.append(el("b", "", `${course}: ${rating.avgRating.toFixed(1)}`),
+        ` from ${countText(rating)}, `,
+        el("span", "rmp-together", `${rating.difficulty.toFixed(1)} difficulty`));
+    } else {
+      line.append(`No ratings for ${course} yet`);
+    }
+    box.append(line);
+    const comparison = rating && makeComparison(info, course, rating);
+    if (comparison) box.append(comparison);
+  }
+  return box;
+}
+
+function queueCourses(id) {
+  const key = `courses:${id}`;
+  if (coursesFor(id)?.checked > Date.now() - COURSES_STALE_MS) return;
+  chrome.storage.local.set({ [key]: { id } })
+    .catch(err => console.warn("[RMP] Could not queue a lookup", err));
+}
+
+// Everything except avgRating is optional in ratings.json.
+function fillCard(name, info, course) {
+  const score = info.avgRating.toFixed(1);
+  const hasSpread = Array.isArray(info.spread) && Math.max(...info.spread) > 0;
+  const who = el("div");
+  who.append(el("div", "rmp-card-name", name));
+  if (info.department) who.append(el("div", "", info.department));
+  if (typeof info.count === "number") who.append(el("div", "", countText(info)));
+  const top = el("div", "rmp-card-top");
+  if (!hasSpread) top.append(el("div", `rmp-card-score rmp-${tier(info)}`, score));
+  top.append(who);
+  card.replaceChildren(top);
+  if (hasSpread) card.append(makeRing(score, info.spread));
+
+  const facts = el("div", "rmp-facts");
+  if (typeof info.wouldTakeAgain === "number" && info.wouldTakeAgain >= 0) {
+    facts.append(makeFact(`${Math.round(info.wouldTakeAgain)}%`, "would take again"));
+  }
+  if (typeof info.difficulty === "number") {
+    if (facts.childNodes.length) facts.append(", ");
+    facts.append(makeFact(info.difficulty.toFixed(1), "difficulty"));
+  }
+  if (facts.childNodes.length) card.append(facts);
+  if (Array.isArray(info.tags) && info.tags.length) {
+    card.append(el("div", "rmp-card-tags", info.tags.slice(0, 3).join(", ")));
+  }
+  const courseBox = makeCourse(info, course);
+  if (courseBox.childNodes.length) card.append(courseBox);
+}
+
+function showCard(pill, name, info) {
+  clearTimeout(hideTimer);
+  if (!card) {
+    card = el("div", "rmp-card");
+    card.id = "rmp-card";
+    card.dataset.rmp = "card";
+    card.setAttribute("role", "tooltip");
+    card.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    card.addEventListener("mouseleave", hideCardSoon);
+  }
+  if (!card.isConnected) document.body.append(card);
+  cardPill?.removeAttribute("aria-describedby");
+  cardPill = pill;
+  pill.setAttribute("aria-describedby", card.id);
+  const course = courseAbove(pill);
+  redrawCard = () => {
+    fillCard(name, info, course);
+    placeCard(pill);
+  };
+  card.hidden = false;
+  redrawCard();
+  clearTimeout(courseTimer);
+  if (info.id && course) courseTimer = setTimeout(queueCourses, HOVER_MS, info.id);
+}
+
+function placeCard(pill) {
+  // Below the pill, or above it when there isn't room.
+  const p = pill.getBoundingClientRect();
+  const c = card.getBoundingClientRect();
+  const below = p.bottom + 6;
+  const top = below + c.height > innerHeight - 8 ? p.top - c.height - 6 : below;
+  card.style.top = `${Math.max(8, top)}px`;
+  card.style.left = `${Math.max(8, Math.min(p.left, innerWidth - c.width - 8))}px`;
+}
+
+function hideCard() {
+  clearTimeout(hideTimer);
+  clearTimeout(courseTimer);
+  if (card) card.hidden = true;
+  cardPill?.removeAttribute("aria-describedby");
+  cardPill = null;
+}
+
+function hideCardSoon() {
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(hideCard, 150);
+}
+
+/* ---------- Keeping the page up to date ---------- */
+
+// Changes when a cell's instructors or their scores do.
+function signature(names) {
+  return [...names].map(name => {
+    const info = RMPNames.find(index, name);
+    return `${name}:${info?.avgRating}:${info?.count}`;
+  }).join("|");
+}
+
+function apply() {
+  const cells = findInstructors();
+
+  // Remove ratings that no longer match their cell.
+  for (const group of document.querySelectorAll("[data-rmp='group']")) {
+    const names = cells.get(group.parentElement);
+    if (names && group.dataset.rmpNames === signature(names)) {
+      cells.delete(group.parentElement);
+    } else {
+      group.parentElement.removeAttribute("data-rmp-cell");
+      if (group.parentElement.hasAttribute("data-rmp-title")) {
+        group.parentElement.removeAttribute("data-rmp-title");
+        group.parentElement.removeAttribute("title");
+      }
+      group.remove();
+    }
+  }
+
+  for (const [cell, names] of cells) {
+    const group = el("div", "rmp-group");
+    group.dataset.rmp = "group";
+    group.dataset.rmpNames = signature(names);
+    names.forEach(n => group.append(makePill(n, names.size > 1)));
+    // Opening RMP shouldn't also expand the class row.
+    group.addEventListener("click", e => e.stopPropagation());
+    cell.setAttribute("data-rmp-cell", "");
+    if (!cell.matches("[title]") && !cell.querySelector("[title]")) {
+      cell.title = [...names].join(", "); // the page truncates long names
+      cell.setAttribute("data-rmp-title", "");
+    }
+    cell.append(group);
+  }
+
+  if (cardPill && !cardPill.isConnected) hideCard();
 }
 
 function scheduleApply() {
@@ -120,11 +455,41 @@ function scheduleApply() {
   scheduled = true;
   setTimeout(() => {
     scheduled = false;
-    apply().catch(err => console.error("[RMP] apply error:", err));
+    apply();
   }, 200);
 }
 
-scheduleApply();
+async function start() {
+  try {
+    await Promise.all([loadRatings(), loadCourses()]);
+  } catch (err) {
+    console.error("[RMP] Could not load ratings. Is ratings.json valid JSON?", err);
+    return;
+  }
+  apply();
+  chrome.runtime.sendMessage("lookup").catch(() => {}); // resume unfinished lookups
+  new MutationObserver(mutations => {
+    const ours = ({ target }) =>
+      (target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement)?.closest("[data-rmp]");
+    if (!mutations.every(ours)) scheduleApply();
+  }).observe(document.documentElement, {
+    childList: true, characterData: true, subtree: true,
+    attributes: true, attributeFilter: ["title"]
+  });
+  chrome.storage.onChanged.addListener(async changes => {
+    let redraw = false;
+    for (const [key, { newValue }] of Object.entries(changes)) {
+      if (key !== "lookup" && !key.startsWith("courses:")) continue;
+      saved[key] = newValue;
+      redraw ||= key !== "lookup" || !!newValue?.pausedUntil;
+    }
+    if (redraw && cardPill) redrawCard();
+    if (!Object.keys(changes).some(key => /^(added|fresh):/.test(key))) return;
+    await loadRatings();
+    apply();
+  });
+  addEventListener("scroll", hideCard, { capture: true, passive: true });
+  addEventListener("keydown", e => { if (e.key === "Escape") hideCard(); });
+}
 
-const obs = new MutationObserver(scheduleApply);
-obs.observe(document.documentElement, { childList: true, subtree: true });
+start();
