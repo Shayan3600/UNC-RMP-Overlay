@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "UNC RMP Overlay",
-  "version": "0.3",
+  "version": "2.1",
   "description": "Add RateMyProfessor ratings next to instructor names in UNC class search/cart.",
   "icons": {
     "16": "icon16.png",
