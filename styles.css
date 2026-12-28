@@ -111,6 +111,103 @@ a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
 .rmp-above { color: #0f7551; }
 .rmp-below { color: #ad2b2b; }
 
+/* Match the existing instructor column, without resizing UNC's rows. */
+[data-rmp-cell][data-rmp-match] {
+  background-color: #e5f2fc;
+  box-shadow: inset 3px 0 #367ead;
+}
+.rmp-group > .rmp-match { background-color: #e5f2fc; text-decoration: underline; }
+.rmp-delta { margin: 2px 0; }
+button.rmp-rank-trigger {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  margin: 0 0 0 10px;
+  padding: 4px;
+  border: 0;
+  background: none;
+  font: 600 13px/18px "Segoe UI", Arial, sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+  color: #205478;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rmp-rank-trigger[aria-expanded=true] { text-decoration: underline; text-underline-offset: 3px; }
+.rmp-shortlist {
+  position: fixed;
+  z-index: 2147483647;
+  width: 334px;
+  max-width: calc(100vw - 16px);
+  max-height: min(430px, 100vh - 16px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: white;
+  border: 1px solid #c2cfdd;
+  border-radius: 8px;
+  box-shadow: 0 4px 15px rgb(19 41 75 / 16%);
+  font: 14px/1.36 "Segoe UI", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #13294b;
+  text-align: left;
+  letter-spacing: normal;
+  white-space: normal;
+}
+.rmp-list-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 0 16px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.rmp-shortlist button {
+  background: none;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+.rmp-shortlist .rmp-list-close { padding: 0; width: 32px; height: 32px; font-size: 22px; text-align: center; }
+.rmp-list-hint, .rmp-list-footer { padding: 0 16px 11px; color: #506379; font-size: 13px; }
+.rmp-list-footer { padding-top: 10px; border-top: 1px solid #dfe5ec; }
+.rmp-shortlist .rmp-rank-item {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 16px;
+  display: grid;
+  align-items: center;
+  gap: 7px;
+  grid-template-columns: 1.4em minmax(0, 1fr) auto auto;
+  text-align: left;
+  border-top: 1px solid #e1e7ee;
+}
+.rmp-rank-body { overflow-wrap: anywhere; }
+.rmp-rank-body strong { font-weight: 600; }
+.rmp-position, .rmp-rank-count { font-size: 13px; color: #506379; }
+.rmp-rank-count { text-align: right; min-width: 2.6em; }
+.rmp-rank-score { font-size: 16px; }
+.rmp-rank-sections { display: flex; flex-wrap: wrap; gap: 3px 9px; color: #506379; font-size: 13px; }
+.rmp-rank-sections > span { white-space: nowrap; }
+.rmp-shortlist .rmp-open { color: #117448; font-weight: 800; }
+.rmp-best-open { color: #116344; font-weight: 600; }
+.rmp-rank-trigger:focus-visible, .rmp-shortlist button:focus-visible {
+  outline: 2px solid #286895;
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rmp-shortlist button:hover { background: #edf5fc; }
+  .rmp-rank-trigger:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+.rmp-shortlist button:active, button.rmp-rank-trigger:active { background: #dfedf7; }
+@media (pointer: coarse) {
+  button.rmp-rank-trigger { min-height: 40px; }
+  .rmp-shortlist .rmp-list-close { width: 40px; height: 40px; }
+}
+
 .rmp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; justify-content: space-between; margin-top: 10px; }
 .rmp-actions a { color: #0b5394; font-weight: 700; padding-block: 10px; }
 .rmp-actions button {
