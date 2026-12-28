@@ -18,7 +18,9 @@ The first command takes about 51 requests, 3 seconds apart. It uses search, so r
 ## Reading the ratings
 - **Green** is 4.0 and up, **amber** is 3.0 to 3.9, **red** is below 3.0.
 - **Gray** means fewer than 5 ratings, too few to judge.
-- Hover over a rating, or tab to it, for details. Click it to open RateMyProfessors.
+- Hover over a rating or tab to it for details. Click or press Enter to open RateMyProfessors. Escape dismisses the card.
+- On a touchscreen, tap a score to see details, then use the profile link or tap **Close**. Tapping **No ratings** still opens a search.
+- If an update fails, the card keeps the last available course result and shows when it was saved. A paused lookup with no saved result is marked unavailable.
 
 ## Install
 1. Download this repository.
@@ -96,4 +98,8 @@ Add professors to `ratings.json`. The file must be valid JSON, so it can't conta
 `wouldTakeAgain` is a percentage. `id` is the number in the professor's RateMyProfessors URL; without it, the rating links to a search.
 
 ## Testing
-Run `node --test` to check the name matching and `ratings.json`, and `python -m unittest discover test` to check the CSV script. To preview the design without signing in to UNC, run `python -m http.server` and open `http://localhost:8000/test/mock.html`.
+Run `node --test` to check matching, ratings, course comparisons and the background queue. Run `python -m unittest discover test` to check the CSV script.
+
+To preview with fictional instructors and course ratings, run `python -m http.server --bind 127.0.0.1` and open `http://127.0.0.1:8000/test/mock.html`. Resize the window to see the narrow layout. The latest course comparison example is on Greta Highmark's score.
+
+With Playwright and Chromium available, run `node tools/check_overlay.js` for offline checks of keyboard navigation, profile updates, cached results, touch and enlarged text. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` if using a separate Chromium installation. The script intercepts external links locally and uses the mock's storage. It does not sign in to UNC or request real ratings.

@@ -21,6 +21,7 @@ let saved = {}; // what the extension has stored in the browser
 let courseData = { updated: "", professors: {} }; // courses.json
 let courseTotals = new Map();
 const recorded = new Set();
+const pillRatings = new WeakMap();
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -44,8 +45,9 @@ async function loadRatings() {
 async function loadCourses() {
   try {
     const res = await fetch(chrome.runtime.getURL("courses.json"));
-    courseData = await res.json();
-    courseTotals = RMP.totalsByCourse(courseData.professors);
+    const data = await res.json();
+    courseTotals = RMP.totalsByCourse(data.professors);
+    courseData = data;
   } catch (err) {
     console.warn("[RMP] Could not load courses.json", err);
   }
@@ -64,9 +66,11 @@ function queueLookup(name, info) {
   if (!info) {
     const key = RMPNames.norm(name);
     if (!saved[`added:${key}`]) queue(`missing:${key}`, { name });
-  } else if (info.id && (!info.spread || RMP.isStale(info.updated)) &&
-      RMP.isStale(saved[`fresh:${info.key}`]?.checked)) {
-    queue(`stale:${info.key}`, { id: info.id });
+  } else if (info.id && (!info.spread || RMP.isStale(info.updated))) {
+    const fresh = saved[`fresh:${info.key}`];
+    if ((fresh?.id && fresh.id !== info.id) || RMP.isStale(fresh?.checked)) {
+      queue(`stale:${info.key}`, { id: info.id });
+    }
   }
 }
 
@@ -181,20 +185,46 @@ function countText(info) {
 // Reads like part of UNC's page: "4.6 (80)", or "4.6 Smith" in shared cells,
 // where the column is too narrow for both.
 function makePill(name, showName) {
-  const info = RMPNames.find(index, name);
-  const lastName = name.split(" ").pop();
   const pill = el("a", "rmp-pill");
-  pill.href = rmpUrl(name, info);
   pill.target = "_blank";
   pill.rel = "noopener noreferrer";
+  updatePill(pill, name, showName);
+  // Chrome synthesizes mouse events before a tap. Opening early can put a
+  // tall tooltip under the finger and redirect the click away from the link.
+  const preview = event => {
+    if (!event.sourceCapabilities?.firesTouchEvents && pill !== cardPill) showCard(pill, name);
+    else if (pill === cardPill) clearTimeout(hideTimer);
+  };
+  pill.addEventListener("mouseenter", preview);
+  pill.addEventListener("focus", preview);
+  pill.addEventListener("mouseleave", hideCardSoon);
+  pill.addEventListener("blur", hideCardSoon);
+  pill.addEventListener("click", event => {
+    if (event.pointerType !== "touch" || pill.classList.contains("rmp-none")) return;
+    event.preventDefault();
+    showCard(pill, name, true);
+  });
+  return pill;
+}
 
+function updatePill(pill, name, showName) {
+  const info = RMPNames.find(index, name);
+  // A background lookup for another instructor should leave this link alone.
+  const signature = JSON.stringify(info);
+  if (pillRatings.get(pill) === signature) return;
+  pillRatings.set(pill, signature);
+  const lastName = name.split(" ").pop();
+  pill.href = rmpUrl(name, info);
+  pill.classList.toggle("rmp-none", !hasRating(info));
+  pill.removeAttribute("title");
+  pill.replaceChildren();
   queueLookup(name, info);
   if (!hasRating(info)) {
-    pill.classList.add("rmp-none");
     pill.textContent = showName ? `– ${lastName}` : "No ratings";
     pill.title = `Search RateMyProfessors for ${name}`;
     pill.setAttribute("aria-label", `${name}: no ratings found. ${pill.title}`);
-    return pill;
+    if (cardPill === pill) hideCard();
+    return;
   }
 
   const score = info.avgRating.toFixed(1);
@@ -204,18 +234,14 @@ function makePill(name, showName) {
   else if (hasCount) pill.append(` (${shortCount(info)})`);
   pill.setAttribute("aria-label",
     `${name}: ${score} out of 5${hasCount ? `, ${countText(info)}` : ""}. Opens RateMyProfessors`);
-
-  pill.addEventListener("mouseenter", () => showCard(pill, name, info));
-  pill.addEventListener("focus", () => showCard(pill, name, info));
-  pill.addEventListener("mouseleave", hideCardSoon);
-  pill.addEventListener("blur", hideCardSoon);
-  return pill;
+  if (cardPill === pill) showCard(pill, name, touchPreview);
 }
 
 /* ---------- Details card (one, shared by all pills) ---------- */
 
 let card = null;
 let cardPill = null;
+let touchPreview = false;
 let hideTimer = 0;
 let courseTimer;
 let redrawCard;
@@ -297,9 +323,10 @@ function makeComparison(info, course, rating) {
 function makeCourse(info, course) {
   const box = el("div", "rmp-course");
   const result = info.id && coursesFor(info.id);
+  const paused = saved.lookup?.pausedUntil > Date.now();
   if (!result) {
-    const paused = saved.lookup?.pausedUntil > Date.now();
-    if (info.id && course && !paused) box.append(`Checking ${course} ratings\u2026`);
+    if (info.id && course) box.append(paused
+      ? `${course} ratings unavailable. Lookups paused.` : `Checking ${course} ratings\u2026`);
     return box;
   }
   if (course) {
@@ -315,19 +342,23 @@ function makeCourse(info, course) {
     box.append(line);
     const comparison = rating && makeComparison(info, course, rating);
     if (comparison) box.append(comparison);
+    if (result.checked <= Date.now() - COURSES_STALE_MS) {
+      const date = new Date(result.checked).toLocaleDateString(undefined, { dateStyle: "medium" });
+      box.append(el("div", "rmp-muted", `Saved ${date}${paused ? " · Updates paused" : ""}`));
+    }
   }
   return box;
 }
 
 function queueCourses(id) {
-  const key = `courses:${id}`;
   if (coursesFor(id)?.checked > Date.now() - COURSES_STALE_MS) return;
-  chrome.storage.local.set({ [key]: { id } })
+  // Leave the previous result readable until the worker has a replacement.
+  chrome.storage.local.set({ [`courseRequest:${id}`]: { id } })
     .catch(err => console.warn("[RMP] Could not queue a lookup", err));
 }
 
 // Everything except avgRating is optional in ratings.json.
-function fillCard(name, info, course) {
+function fillCard(name, info) {
   const score = info.avgRating.toFixed(1);
   const hasSpread = Array.isArray(info.spread) && Math.max(...info.spread) > 0;
   const who = el("div");
@@ -352,75 +383,115 @@ function fillCard(name, info, course) {
   if (Array.isArray(info.tags) && info.tags.length) {
     card.append(el("div", "rmp-card-tags", info.tags.slice(0, 3).join(", ")));
   }
-  const courseBox = makeCourse(info, course);
-  if (courseBox.childNodes.length) card.append(courseBox);
 }
 
-function showCard(pill, name, info) {
+function showCard(pill, name, touch = false) {
+  const info = RMPNames.find(index, name);
+  if (!hasRating(info)) return hideCard();
   clearTimeout(hideTimer);
   if (!card) {
     card = el("div", "rmp-card");
+    card.tabIndex = -1;
     card.id = "rmp-card";
     card.dataset.rmp = "card";
-    card.setAttribute("role", "tooltip");
     card.addEventListener("mouseenter", () => clearTimeout(hideTimer));
     card.addEventListener("mouseleave", hideCardSoon);
+    card.addEventListener("click", event => {
+      if (event.target.closest(".rmp-actions a, .rmp-actions button")) hideCard(true);
+    });
+    card.addEventListener("focusout", event => {
+      if (!card.contains(event.relatedTarget)) hideCard();
+    });
   }
   if (!card.isConnected) document.body.append(card);
   cardPill?.removeAttribute("aria-describedby");
   cardPill = pill;
-  pill.setAttribute("aria-describedby", card.id);
+  touchPreview = touch;
+  card.setAttribute("role", touch ? "dialog" : "tooltip");
+  if (touch) card.setAttribute("aria-label", name);
+  else {
+    card.removeAttribute("aria-label");
+    pill.setAttribute("aria-describedby", card.id);
+  }
   const course = courseAbove(pill);
+  fillCard(name, info);
+  const courseSlot = el("div");
+  card.append(courseSlot);
+  if (touch) {
+    const actions = el("div", "rmp-actions");
+    const link = el("a", "", info.id ? "View on RateMyProfessors" : "Search RateMyProfessors");
+    link.href = pill.href;
+    link.target = pill.target;
+    link.rel = pill.rel;
+    const close = el("button", "", "Close");
+    close.type = "button";
+    actions.append(link, close);
+    card.append(actions);
+  }
   redrawCard = () => {
-    fillCard(name, info, course);
+    const courseBox = makeCourse(info, course);
+    courseSlot.replaceChildren(...(courseBox.childNodes.length ? [courseBox] : []));
     placeCard(pill);
   };
   card.hidden = false;
   redrawCard();
+  card.scrollTop = 0;
+  if (touch) card.focus({ preventScroll: true });
   clearTimeout(courseTimer);
   if (info.id && course) courseTimer = setTimeout(queueCourses, HOVER_MS, info.id);
 }
 
 function placeCard(pill) {
-  // Below the pill, or above it when there isn't room.
   const p = pill.getBoundingClientRect();
   const c = card.getBoundingClientRect();
-  const below = p.bottom + 6;
-  const top = below + c.height > innerHeight - 8 ? p.top - c.height - 6 : below;
-  card.style.top = `${Math.max(8, top)}px`;
-  card.style.left = `${Math.max(8, Math.min(p.left, innerWidth - c.width - 8))}px`;
+  // Leave adjacent scores reachable when the window is wide enough.
+  const column = pill.parentElement.getBoundingClientRect();
+  const right = column.right + 6;
+  const left = column.left - c.width - 6;
+  const maxX = innerWidth - c.width - 8;
+  const maxY = innerHeight - c.height - 8;
+  const table = pill.closest("table")?.getBoundingClientRect();
+  let x = p.left, y = p.top;
+  if (table && table.right + 6 <= maxX && table.right - column.right < 120) x = table.right + 6;
+  else if (right <= maxX) x = right;
+  else if (left >= 8) x = left;
+  else if (p.right + 6 <= maxX) x = p.right + 6;
+  else if (p.left - c.width - 6 >= 8) x = p.left - c.width - 6;
+  else y = p.bottom + 6 <= maxY ? p.bottom + 6 : p.top - c.height - 6;
+  card.style.top = `${Math.max(8, Math.min(y, maxY))}px`;
+  card.style.left = `${Math.max(8, Math.min(x, maxX))}px`;
 }
 
-function hideCard() {
+function hideCard(restoreFocus = false) {
   clearTimeout(hideTimer);
   clearTimeout(courseTimer);
+  if (restoreFocus && touchPreview) cardPill.focus({ preventScroll: true });
   if (card) card.hidden = true;
   cardPill?.removeAttribute("aria-describedby");
   cardPill = null;
+  touchPreview = false;
+  redrawCard = null;
 }
 
 function hideCardSoon() {
+  if (touchPreview) return;
   clearTimeout(hideTimer);
   hideTimer = setTimeout(hideCard, 150);
 }
 
 /* ---------- Keeping the page up to date ---------- */
 
-// Changes when a cell's instructors or their scores do.
-function signature(names) {
-  return [...names].map(name => {
-    const info = RMPNames.find(index, name);
-    return `${name}:${info?.avgRating}:${info?.count}`;
-  }).join("|");
-}
-
-function apply() {
+function apply(ratingsChanged = false) {
   const cells = findInstructors();
 
   // Remove ratings that no longer match their cell.
   for (const group of document.querySelectorAll("[data-rmp='group']")) {
     const names = cells.get(group.parentElement);
-    if (names && group.dataset.rmpNames === signature(names)) {
+    if (names && group.dataset.rmpNames === [...names].join("|")) {
+      // Keep the focused link even if a refresh changes its score or profile.
+      if (ratingsChanged) {
+        [...names].forEach((name, i) => updatePill(group.children[i], name, names.size > 1));
+      }
       cells.delete(group.parentElement);
     } else {
       group.parentElement.removeAttribute("data-rmp-cell");
@@ -435,7 +506,7 @@ function apply() {
   for (const [cell, names] of cells) {
     const group = el("div", "rmp-group");
     group.dataset.rmp = "group";
-    group.dataset.rmpNames = signature(names);
+    group.dataset.rmpNames = [...names].join("|");
     names.forEach(n => group.append(makePill(n, names.size > 1)));
     // Opening RMP shouldn't also expand the class row.
     group.addEventListener("click", e => e.stopPropagation());
@@ -486,10 +557,33 @@ async function start() {
     if (redraw && cardPill) redrawCard();
     if (!Object.keys(changes).some(key => /^(added|fresh):/.test(key))) return;
     await loadRatings();
-    apply();
+    apply(true);
   });
-  addEventListener("scroll", hideCard, { capture: true, passive: true });
-  addEventListener("keydown", e => { if (e.key === "Escape") hideCard(); });
+  addEventListener("pointerdown", e => {
+    if (touchPreview && !card.contains(e.target)) hideCard();
+  }, true);
+  addEventListener("scroll", e => {
+    if (!cardPill || card.contains(e.target)) return;
+    // Tabbing into an off-screen row scrolls it into view after focus fires.
+    if (cardPill.matches(":focus-visible")) {
+      const rect = cardPill.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth) {
+        placeCard(cardPill);
+        return;
+      }
+    }
+    hideCard();
+  }, { capture: true, passive: true });
+  addEventListener("resize", () => { if (cardPill) placeCard(cardPill); });
+  addEventListener("keydown", e => {
+    if (!cardPill) return;
+    if (e.key === "Escape") hideCard(true);
+    else if (e.target === cardPill && card.scrollHeight > card.clientHeight &&
+        (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      card.scrollTop += e.key === "ArrowDown" ? 48 : -48;
+    }
+  });
 }
 
 start();

@@ -3,6 +3,7 @@
      Serve the repo root (python -m http.server) and open /test/mock.html -->
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mock class search</title>
 <link rel="stylesheet" href="../styles.css">
 <style>
@@ -14,23 +15,35 @@
   table { table-layout: fixed; width: 420px; background: #fff; text-align: left; }
   td { overflow: hidden; white-space: nowrap; padding: 11px 0; }
   td div { overflow: hidden; text-overflow: ellipsis; }
-  dl { width: 400px; padding: 12px; background: #fff; }
+  dl { max-width: 400px; padding: 12px; background: #fff; }
   dl > div { display: flex; }
   dt { flex: 0 0 110px; }
   dd { margin: 0; min-width: 0; }
+  @media (max-width: 767px) {
+    body { margin: 12px; }
+    .legacy { display: none; }
+  }
+  @media (max-width: 460px) {
+    .wide { display: none; }
+    dt { flex-basis: 92px; }
+  }
 </style>
 <h2>Example Course | TEST 101</h2>
+<section class="legacy">
 <h3>January 2026 layout</h3>
 <div class="row head"><div>Section</div><div>Days</div><div>Room</div><div>Instructor</div><div>Dates</div></div>
 <div id="rows"></div>
-<h3>Current layout, wide window</h3>
-<table id="wide"><thead><tr><th>Section</th><th>Room</th><th><button>Instructor</button></th><th>Dates</th></tr></thead><tbody></tbody></table>
+</section>
+<h3 class="wide">Current layout, wide window</h3>
+<table class="wide" id="wide"><thead><tr><th>Section</th><th>Room</th><th><button>Instructor</button></th><th>Dates</th></tr></thead><tbody></tbody></table>
 <h3>Current layout, narrow window</h3>
 <dl id="narrow"></dl>
+<section class="legacy">
 <h3>Older layout</h3>
 <div class="row head"><div>Room</div><div></div><div>Instructor</div></div>
 <div class="row body" id="old"><div><p title="Example Hall">Example Hall</p></div><div></div>
 <div class="MuiGrid-item"><p title="Lowell Harsh"><span aria-hidden="false">Lowell H...</span></p></div></div>
+</section>
 <script>
   const names = ["Greta Highmark", "Milo J. Middleton-Longname", "Lowell Harsh", "Fay Fewer",
     "José Unrated", "Greta Highmark, Lowell Harsh, José Unrated", "Staff"];
@@ -56,9 +69,27 @@
     "lowell harsh": { avgRating: 2.1, count: 100, countIsMinimum: true, difficulty: 4.5, spread: [48, 21, 14, 8, 9] },
     "fay fewer": { avgRating: 5, count: 2 }
   };
-  window.chrome = { runtime: { sendMessage: async () => {}, getURL: () =>
-    "data:application/json," + encodeURIComponent(JSON.stringify(mockRatings)) },
-    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } } };
+  const mockCourses = { updated: new Date().toISOString(), professors: {
+    1: { courses: { "TEST 101": [10, 41, 29] } },
+    2: { courses: { "TEST 101": [20, 70, 60] } }
+  } };
+  const mockStorage = {};
+  const listeners = [];
+  window.chrome = {
+    runtime: { sendMessage: async () => {}, getURL: file => "data:application/json," +
+      encodeURIComponent(JSON.stringify(file === "courses.json" ? mockCourses : mockRatings)) },
+    storage: {
+      local: {
+        get: async () => structuredClone(mockStorage),
+        async set(values) {
+          Object.assign(mockStorage, values);
+          const changes = Object.fromEntries(Object.entries(values).map(([k, newValue]) => [k, { newValue }]));
+          for (const listener of listeners) await listener(changes, "local");
+        }
+      },
+      onChanged: { addListener(fn) { listeners.push(fn); } }
+    }
+  };
 </script>
 <script src="../names.js"></script>
 <script src="../rmp.js"></script>

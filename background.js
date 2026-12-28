@@ -2,7 +2,8 @@
 // one request at a time. content.js queues the work in storage:
 //   "missing:<name>" -> { name, checked: time of the last search }
 //   "stale:<name>"   -> { id }, removed when done
-//   "courses:<id>"   -> { id }, then { id, checked, courses }
+//   "courseRequest:<id>" -> { id }, removed after a successful lookup
+//   "courses:<id>"   -> { id, checked, courses }
 // Progress is in storage because Chrome can stop this worker at any moment.
 
 importScripts("names.js", "rmp.js");
@@ -20,8 +21,10 @@ let running = false;
 // matter more than slightly old ones.
 function nextJob(saved, bundled) {
   const entries = Object.entries(saved);
-  const course = entries.find(([key, value]) => key.startsWith("courses:") && !value.checked);
-  if (course) return () => readCourses(course[0], course[1].id);
+  // Older versions left {id} in the result slot while waiting for a lookup.
+  const course = entries.find(([key, value]) =>
+    key.startsWith("courseRequest:") || (key.startsWith("courses:") && !value.checked));
+  if (course) return () => readCourses(course[1].id);
   const missing = entries.find(([key, value]) =>
     key.startsWith("missing:") &&
     !saved[key.replace("missing:", "added:")] &&
@@ -57,12 +60,18 @@ async function refresh(key, id) {
   await storage.remove(key);
 }
 
-async function readCourses(key, id) {
+async function readCourses(id) {
+  const key = `courses:${id}`;
+  const request = `courseRequest:${id}`;
+  // A second tab can queue the same request or the worker can restart after saving.
+  const cached = (await storage.get(key))[key];
+  if (cached?.checked > Date.now() - RECHECK_MS) return storage.remove(request);
   const [url, options] = RMP.reviewsRequest(id);
   const res = await fetch(url, { ...options, credentials: "omit", signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`RateMyProfessors answered ${res.status}`);
   const result = RMP.readReviews(await res.json());
   await storage.set({ [key]: { id, checked: Date.now(), ...result } });
+  await storage.remove(request);
 }
 
 async function run() {
@@ -99,5 +108,5 @@ chrome.runtime.onMessage.addListener(message => {
 });
 chrome.storage.onChanged.addListener(changes => {
   if (Object.entries(changes).some(([key, { newValue }]) =>
-    /^(missing|stale|courses):/.test(key) && newValue && !newValue.checked)) run();
+    /^(missing|stale|courseRequest|courses):/.test(key) && newValue && !newValue.checked)) run();
 });

@@ -22,6 +22,8 @@ test("returns the matching professor's scores", () => {
 
 test("leaves out would take again when there is no answer", () => {
   assert.equal("wouldTakeAgain" in lookUp("Ann Lee", { ...ann, wouldTakeAgainPercent: -1 }), false);
+  assert.equal("wouldTakeAgain" in lookUp("Ann Lee", { ...ann, wouldTakeAgainPercent: null }), false);
+  assert.equal(lookUp("Ann Lee", { ...ann, wouldTakeAgainPercent: 0 }).wouldTakeAgain, 0);
 });
 
 test("ignores other schools and professors without ratings", () => {
@@ -83,6 +85,16 @@ test("merges saved scores, preferring the newest", () => {
     "bob ray": bundled["bob ray"],
     "cy fox": { avgRating: 5, count: 1 }
   });
+});
+
+test("a cached profile cannot replace a different ID or an ID-less manual correction", () => {
+  const old = { id: 1, avgRating: 1, updated: today() };
+  const manual = { avgRating: 4, updated: today() };
+  const bundled = { ...manual, id: 2 };
+  const saved = { "fresh:ann lee": old, "added:ann lee": { name: "Ann Lee", ...manual } };
+  assert.deepEqual(merge({}, saved)["ann lee"], manual);
+  assert.deepEqual(merge({ "ann lee": bundled }, saved)["ann lee"], bundled);
+  assert.deepEqual(merge({ "ann lee": old }, saved)["ann lee"], old);
 });
 
 test("a profile read the same day adds the spread to a search result", () => {

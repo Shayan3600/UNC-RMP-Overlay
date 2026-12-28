@@ -37,7 +37,12 @@ a.rmp-pill {
 }
 
 a.rmp-pill:visited { color: #4a4a4a; }
-a.rmp-pill:hover { text-decoration: underline; }
+@media (hover: hover) {
+  a.rmp-pill:hover { text-decoration: underline; }
+}
+@media (pointer: coarse) {
+  a.rmp-pill { padding-block: 7px; }
+}
 a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
 
 .rmp-high { background: #0f7551; color: #fff; }
@@ -52,6 +57,11 @@ a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
   z-index: 2147483647;
   box-sizing: border-box;
   width: 270px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   padding: 15px 16px 14px;
   border: 1px solid #c9d3de;
   border-radius: 14px;
@@ -70,13 +80,14 @@ a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
 .rmp-card-score { flex: none; width: 56px; border-radius: 50%; font-size: 22px; font-weight: 700; line-height: 56px; text-align: center; }
 .rmp-card-name { font-size: 15px; font-weight: 700; }
 
-.rmp-chart { display: flex; align-items: center; gap: 18px; margin-top: 12px; }
+.rmp-chart { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 12px; }
 .rmp-chart svg { flex: none; }
 .rmp-part { fill: none; stroke: currentColor; stroke-width: 19; }
 .rmp-ring-score { fill: #1a1a1a; font-size: 26px; font-weight: 700; }
 
 .rmp-key {
   display: grid;
+  white-space: nowrap;
   grid-template-columns: 11px auto auto;
   align-items: center;
   gap: 1px 7px;
@@ -96,6 +107,23 @@ a.rmp-pill:focus-visible { outline: 2px solid #1a1a1a; outline-offset: 1px; }
 
 .rmp-course { margin-top: 10px; padding-top: 9px; border-top: 1px solid #dfe5ec; }
 .rmp-muted { color: #55606e; }
-.rmp-together { white-space: nowrap; }
+.rmp-together { display: inline-block; }
 .rmp-above { color: #0f7551; }
 .rmp-below { color: #ad2b2b; }
+
+.rmp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; justify-content: space-between; margin-top: 10px; }
+.rmp-actions a { color: #0b5394; font-weight: 700; padding-block: 10px; }
+.rmp-actions button {
+  font: inherit;
+  background: #fff;
+  color: #13294b;
+  border: 1px solid #7d8ea3;
+  padding: 10px;
+  border-radius: 12px;
+}
+@media (max-height: 380px) {
+  .rmp-card { padding: 10px 12px; }
+  .rmp-chart { margin-top: 6px; }
+  .rmp-chart svg { width: 92px; height: 92px; }
+  .rmp-course, .rmp-facts { margin-top: 6px; }
+}

@@ -42,7 +42,7 @@ const RMP = (() => {
       updated: today()
     };
     if (teacher.department) info.department = teacher.department;
-    if (teacher.wouldTakeAgainPercent >= 0) { // -1 means not enough answers
+    if (Number.isFinite(teacher.wouldTakeAgainPercent) && teacher.wouldTakeAgainPercent >= 0) {
       info.wouldTakeAgain = Math.round(teacher.wouldTakeAgainPercent);
     }
     if (teacher.spread) { // how many 1s, 2s, 3s, 4s and 5s; only on profile pages
@@ -211,6 +211,8 @@ const RMP = (() => {
     Object.assign(all, bundled);
     for (const key of Object.keys(all)) {
       const { checked, ...info } = saved[`fresh:${key}`] || {};
+      // An undo, manual entry or bundle correction can reuse the same name.
+      if (info.id != null && info.id !== all[key].id) continue;
       if (info.updated >= (all[key].updated || "")) all[key] = refreshed(all[key], info);
     }
     return all;
