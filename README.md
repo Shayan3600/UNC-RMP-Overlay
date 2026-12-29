@@ -1,3 +1,5 @@
+![UNC RMP Overlay demo showing a professor’s rating breakdown, MATH 110 score and the “No ratings” search link in ConnectCarolina](docs/demo/unc-rmp-overlay.gif)
+
 # UNC-RMP-Overlay
 This extension adds RateMyProfessor ratings directly to the UNC Chapel Hill class search and shopping cart pages. When you browse classes, you’ll see each instructor’s overall rating displayed under their name, with a link to quickly view more details on RateMyProfessor.
 
