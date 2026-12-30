@@ -17,6 +17,8 @@
       "js": [
         "names.js",
         "rmp.js",
+        "ranks.js",
+        "shortlist.js",
         "content.js"
       ],
       "run_at": "document_idle",

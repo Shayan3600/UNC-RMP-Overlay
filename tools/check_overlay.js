@@ -28,11 +28,14 @@ async function preview(browser, width, height, touch = false) {
 async function desktop(browser) {
   const { page, first, card, errors } = await preview(browser, 1440, 900);
   assert.equal(await page.locator(".rmp-pill").count(), 8);
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").innerText(), "Rank professors");
   await page.keyboard.press("Tab"); // Instructor column header
   await page.keyboard.press("Tab");
   await card.waitFor();
   assert.match(await card.innerText(), /TEST 101: 4.1 from 10 ratings/);
   assert.match(await card.innerText(), /0.6 above the other professor/);
+  assert.match(await card.innerText(), /0.5 below their overall rating/);
   const column = await page.locator(".rmp-group").first().boundingBox();
   assert.ok((await card.boundingBox()).x >= column.x + column.width);
   await page.evaluate(() => chrome.storage.local.set({
@@ -140,10 +143,126 @@ async function keyboardScroll(browser) {
   await page.context().close();
 }
 
+async function shortlist(browser) {
+  const page = await browser.newPage({ viewport: { width: 1120, height: 850 }, hasTouch: true });
+  page.setDefaultTimeout(3500);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.context().route(/^https?:/, route => {
+    errors.push("Unexpected request");
+    return route.abort();
+  });
+  await page.goto(pathToFileURL(require.resolve("../test/search.html")).href);
+  const econ = page.locator("#econ"), stat = page.locator("#stat");
+  const button = econ.locator(".rmp-rank-trigger");
+  const panel = page.locator(".rmp-shortlist");
+  const choices = panel.locator(".rmp-rank-item");
+  const pills = econ.locator(".wide .rmp-pill");
+  const marked = page.locator("[data-rmp-match]");
+  const positions = () => econ.locator("tr").evaluateAll(trs => trs.map(tr => tr.offsetTop));
+  await button.waitFor();
+  const before = await positions();
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await panel.waitFor();
+  assert.equal(await choices.count(), 3);
+  assert.match(await choices.first().innerText(), /Maya Chen/);
+  assert.equal(await choices.first().locator(".rmp-open").count(), 1);
+  assert.match(await choices.first().locator(".rmp-open").locator("..").innerText(), /004/);
+  assert.equal(await choices.locator(".rmp-open").count(), 2);
+  assert.equal(await choices.first().locator(".rmp-best-open").count(), 1);
+  assert.equal(await choices.filter({ hasText: "Alex" }).count(), 0);
+  await page.keyboard.press("ArrowDown");
+  assert.match(await page.locator(":focus").innerText(), /Nora/);
+  await page.keyboard.press("Escape");
+  assert.ok(await button.evaluate(node => node === document.activeElement));
+  await button.click();
+  await choices.first().click();
+  assert.equal(await marked.count(), 2);
+  assert.equal(await stat.locator("[data-rmp-match]").count(), 0);
+  assert.deepEqual(await positions(), before);
+  await button.click();
+  assert.equal(await marked.count(), 0);
+  await econ.locator(".wide [aria-hidden=false]").nth(1).hover();
+  assert.equal(await marked.count(), 2);
+  assert.ok(await page.locator("#rmp-card").isHidden());
+  await pills.nth(1).hover();
+  assert.equal(await marked.count(), 2);
+  assert.match(await page.locator(".rmp-delta").innerText(), /0.6 below their overall/);
+  await pills.first().hover();
+  assert.equal(await marked.count(), 0);
+  assert.match(await page.locator(".rmp-delta").innerText(), /0.5 above their overall/);
+  await pills.nth(2).hover();
+  assert.equal(await page.locator(".rmp-delta").count(), 0);
+  await page.keyboard.press("Escape");
+  await stat.locator(".rmp-rank-trigger").click();
+  assert.equal(await choices.count(), 2);
+  assert.equal(await choices.first().locator(".rmp-open").count(), 0);
+  assert.match(await choices.filter({ hasText: "Top open option" }).innerText(), /Nora/);
+  await page.locator(".demo").click();
+  assert.ok(await panel.isHidden());
+  await button.click();
+  await econ.locator("tbody tr").nth(3).locator("td").last().evaluate(td => {
+    td.textContent = "Waitlist";
+  });
+  await panel.waitFor({ state: "hidden" });
+  await button.click();
+  assert.match(await choices.filter({ hasText: "Top open option" }).innerText(), /Evan/);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.waitForFunction(() => document.querySelector("#econ .narrow dd .rmp-pill")?.offsetWidth > 0);
+  await button.tap();
+  await panel.waitFor();
+  await page.waitForFunction(() => document.querySelector("#econ .rmp-rank-trigger")?.isConnected &&
+    document.querySelector(".rmp-rank-item .rmp-best-open"));
+  const box = await panel.boundingBox();
+  assert.ok(box.x >= 8 && box.x + box.width <= 312 && box.y >= 8 && box.y + box.height <= 642);
+  assert.equal(await choices.count(), 3);
+  await choices.first().tap();
+  assert.equal(await econ.locator(".narrow [data-rmp-match]").count(), 2);
+  await button.tap();
+  await econ.locator("dl").evaluateAll(nodes => nodes.slice(1).forEach(node => node.remove()));
+  await button.waitFor({ state: "detached" });
+  assert.equal(await marked.count(), 0);
+  // An unrecognized title in a sibling section must not extend the previous list.
+  await stat.locator("h2").evaluate(node => { node.textContent = "Unlabeled results"; });
+  await stat.locator(".rmp-rank-trigger").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".rmp-rank-trigger").count(), 0);
+  await stat.locator("h2").evaluate(node => { node.textContent = "STOR 155: Statistics"; });
+  const other = stat.locator(".rmp-rank-trigger");
+  await other.waitFor();
+  await other.tap();
+  const section = stat.locator("dl").first();
+  await section.evaluate(dl => { dl.style.visibility = "hidden"; });
+  await other.waitFor({ state: "detached" });
+  assert.ok(await panel.isHidden());
+  await section.evaluate(dl => { dl.style.visibility = "visible"; });
+  await other.waitFor();
+  await stat.locator(".narrow").evaluate(node => {
+    const dl = document.createElement("dl");
+    for (const old of node.querySelectorAll("dl")) {
+      for (const field of old.children) {
+        if (/^(Instructor|Status)/.test(field.textContent)) dl.append(field.cloneNode(true));
+      }
+    }
+    node.replaceChildren(dl);
+  });
+  await page.waitForFunction(() => pillRatings.has(document.querySelector("#stat .narrow .rmp-pill")));
+  await other.tap();
+  assert.equal(await choices.locator(".rmp-open").count(), 0);
+  assert.ok(await panel.isVisible());
+  await page.keyboard.press("Escape");
+  await stat.locator(".narrow .rmp-pill").first().focus();
+  await page.locator("#rmp-card").waitFor();
+  assert.match(await page.locator("#rmp-card").innerText(), /STOR 155/);
+  assert.deepEqual(errors, []);
+  await page.context().close();
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
   try {
-    for (const check of [desktop, cache, touch, reflow, keyboardScroll]) {
+    for (const check of [desktop, cache, touch, reflow, keyboardScroll, shortlist]) {
       await check(browser);
       console.log(`${check.name} passed`);
     }

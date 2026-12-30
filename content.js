@@ -10,8 +10,6 @@ const GRID_CELLS = "div[role='cell'], div[class*='MuiGrid-item']";
 const INSTRUCTOR_LABEL = /^\s*instructors?(\(s\))?\s*:?\s*$/i;
 const COLUMN_TOLERANCE_PX = 24;
 const FEW_RATINGS = 5;
-// "Intro to Economics | ECON 101" in search, "ECON 101: INTRO" in the cart.
-const COURSE_TITLE = /(?:^|\|)\s*([A-Z]{3,4})\W{0,3}(\d{1,3}[A-Z]{0,2})\s*(?::|$)/;
 const HOVER_MS = 400; // don't look up courses for cards passed over quickly
 const COURSES_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -114,21 +112,6 @@ function isInstructorCell(cell, source, headings) {
   return !!nearest && Math.abs(nearest.left - rect.left) <= COLUMN_TOLERANCE_PX;
 }
 
-// The course an element is listed under, like "ECON 101": the last title above it.
-function courseAbove(node) {
-  let course = "";
-  // UNC splits some titles into several text nodes, so read whole elements.
-  for (const element of document.body.querySelectorAll("*")) {
-    if (!(element.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
-    if (element.childElementCount || !element.textContent) continue;
-    const match = element.textContent.match(COURSE_TITLE);
-    if (match && !element.closest("td, dd, script, style, [data-rmp]")) {
-      course = `${match[1]} ${match[2]}`;
-    }
-  }
-  return course;
-}
-
 // Map of cell -> instructor names in it.
 function findInstructors() {
   const headings = instructorHeadings();
@@ -213,6 +196,7 @@ function updatePill(pill, name, showName) {
   const signature = JSON.stringify(info);
   if (pillRatings.get(pill) === signature) return;
   pillRatings.set(pill, signature);
+  RMPList.identify(pill, name, info);
   const lastName = name.split(" ").pop();
   pill.href = rmpUrl(name, info);
   pill.classList.toggle("rmp-none", !hasRating(info));
@@ -241,6 +225,7 @@ function updatePill(pill, name, showName) {
 
 let card = null;
 let cardPill = null;
+let cardCourse = "";
 let touchPreview = false;
 let hideTimer = 0;
 let courseTimer;
@@ -340,6 +325,14 @@ function makeCourse(info, course) {
       line.append(`No ratings for ${course} yet`);
     }
     box.append(line);
+    const gap = rating && RMPRanks.delta(info.avgRating, rating.avgRating);
+    if (gap != null) {
+      const change = el("div", "rmp-delta");
+      change.append(el("b", gap > 0 ? "rmp-above" : "rmp-below",
+        `${Math.abs(gap).toFixed(1)} ${gap > 0 ? "above" : "below"}`), " their overall rating");
+      if (rating.count < FEW_RATINGS) change.classList.add("rmp-muted");
+      box.append(change);
+    }
     const comparison = rating && makeComparison(info, course, rating);
     if (comparison) box.append(comparison);
     if (result.checked <= Date.now() - COURSES_STALE_MS) {
@@ -413,7 +406,8 @@ function showCard(pill, name, touch = false) {
     card.removeAttribute("aria-label");
     pill.setAttribute("aria-describedby", card.id);
   }
-  const course = courseAbove(pill);
+  const course = RMPList.preview(pill);
+  cardCourse = course;
   fillCard(name, info);
   const courseSlot = el("div");
   card.append(courseSlot);
@@ -467,6 +461,7 @@ function hideCard(restoreFocus = false) {
   clearTimeout(courseTimer);
   if (restoreFocus && touchPreview) cardPill.focus({ preventScroll: true });
   if (card) card.hidden = true;
+  RMPList.endPreview(cardPill);
   cardPill?.removeAttribute("aria-describedby");
   cardPill = null;
   touchPreview = false;
@@ -487,7 +482,9 @@ function apply(ratingsChanged = false) {
   // Remove ratings that no longer match their cell.
   for (const group of document.querySelectorAll("[data-rmp='group']")) {
     const names = cells.get(group.parentElement);
-    if (names && group.dataset.rmpNames === [...names].join("|")) {
+    // A cloned row can carry our markup without the link listeners or rating data.
+    if (names && group.dataset.rmpNames === [...names].join("|") &&
+        group.children.length === names.size && [...group.children].every(pill => pillRatings.has(pill))) {
       // Keep the focused link even if a refresh changes its score or profile.
       if (ratingsChanged) {
         [...names].forEach((name, i) => updatePill(group.children[i], name, names.size > 1));
@@ -518,7 +515,8 @@ function apply(ratingsChanged = false) {
     cell.append(group);
   }
 
-  if (cardPill && !cardPill.isConnected) hideCard();
+  RMPList.refresh();
+  if (cardPill && (!cardPill.isConnected || RMPList.courseOf(cardPill) !== cardCourse)) hideCard();
 }
 
 function scheduleApply() {
@@ -540,12 +538,19 @@ async function start() {
   apply();
   chrome.runtime.sendMessage("lookup").catch(() => {}); // resume unfinished lookups
   new MutationObserver(mutations => {
-    const ours = ({ target }) =>
-      (target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement)?.closest("[data-rmp]");
-    if (!mutations.every(ours)) scheduleApply();
+    const relevant = ({ target, attributeName }) => {
+      const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
+      if (!element || element.closest("[data-rmp]")) return false;
+      if (attributeName === "class" || attributeName === "style") {
+        return element.matches("[data-rmp-cell],h1,h2,h3,h4,[role=heading]") ||
+          element.querySelector("[data-rmp-cell]");
+      }
+      return true;
+    };
+    if (mutations.some(relevant)) scheduleApply();
   }).observe(document.documentElement, {
     childList: true, characterData: true, subtree: true,
-    attributes: true, attributeFilter: ["title"]
+    attributes: true, attributeFilter: ["title", "aria-label", "aria-hidden", "hidden", "class", "style"]
   });
   chrome.storage.onChanged.addListener(async changes => {
     let redraw = false;
@@ -574,7 +579,10 @@ async function start() {
     }
     hideCard();
   }, { capture: true, passive: true });
-  addEventListener("resize", () => { if (cardPill) placeCard(cardPill); });
+  addEventListener("resize", () => {
+    if (cardPill) placeCard(cardPill);
+    scheduleApply();
+  });
   addEventListener("keydown", e => {
     if (!cardPill) return;
     if (e.key === "Escape") hideCard(true);

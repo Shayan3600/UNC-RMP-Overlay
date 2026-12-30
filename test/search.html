@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UNC RMP Overlay · Sample class search</title>
+<link rel="stylesheet" href="../styles.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 26px; font: 15px/1.45 "Segoe UI", Arial, sans-serif; color: #162944; background: #f4f6fa; }
+  main { max-width: 990px; margin: auto; }
+  h2 { font-size: 23px; font-weight: 450; margin: 24px 0 8px; }
+  .code { color: #506891; white-space: nowrap; }
+  table { width: 100%; table-layout: fixed; text-align: left; border-spacing: 0 5px; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; color: #526483; }
+  th, td { padding: 5px 12px; }
+  td { background: #fff; padding-block: 12px; border-block: 1px solid #e1e7ef; }
+  th:nth-child(3) { width: 27%; }
+  th:nth-child(4) { width: 26%; }
+  .open { font-weight: bold; color: #117448; }
+  dl { margin: 6px 0; background: #fff; padding: 10px 12px; }
+  dl > div { display: flex; }
+  dt { flex: 0 0 87px; color: #55657c; }
+  dd { margin: 0; min-width: 0; flex: 1; }
+  .narrow { display: none; }
+  .demo { color: #536580; font-size: 14px; }
+  @media(max-width: 720px) {
+    .wide { display: none; } .narrow { display: block; } body { padding: 14px; } h2 { font-size: 20px; }
+  }
+</style>
+<main>
+  <p class="demo">Fictional class search. Choose Rank professors or hover over a rating.</p>
+  <section id="econ"><h2>Introduction to Economics <span class="code">| ECON 101</span></h2></section>
+  <section id="stat"><h2>Statistics <span class="code">| STOR 155</span></h2></section>
+</main>
+<script>
+  const names = ["Nora Ellis", "Maya Chen", "Evan Brooks", "Alex Rivera", "Staff"];
+  const econ = [
+    ["001", "MoWe", "9:30 – 10:45 am", 0, "C 40/40"],
+    ["002", "TuTh", "11:00 – 12:15 pm", 1, "W 30/30"],
+    ["003", "MoWe", "1:00 – 2:15 pm", 2, "O 21/25"],
+    ["004", "TuTh", "2:30 – 3:45 pm", 1, "O 22/30"],
+    ["005", "Fr", "10:10 – 11:00 am", 3, "O 12/16"]
+  ];
+  const stat = [
+    ["001", "MoWe", "10:10 – 11:00 am", 1, "Closed"],
+    ["002", "TuTh", "1:00 – 2:15 pm", 0, "Open"],
+    ["003", "MoWe", "2:30 – 3:45 pm", 4, "5/30"]
+  ];
+  function layout(rows) {
+    const columns = ["Section", "Days", "Time", "Instructor", "Status"];
+    const cells = rows.map(([section, days, time, i, status]) => [
+      section + " - LEC", days, time,
+      '<div class="cx-MuiGrid-item"><span title="' + names[i] + '"><span aria-hidden="false">' + names[i] + '</span></span></div>',
+      status.replace(/^O /, '<span class="open">O</span> ')
+    ]);
+    return '<table class="wide"><thead><tr>' + columns.map(c => '<th>' + c + '</th>').join("") +
+      '</tr></thead><tbody>' + cells.map(values => '<tr>' +
+        values.map(value => '<td>' + value + '</td>').join("") + '</tr>').join("") +
+      '</tbody></table><div class="narrow">' + cells.map(values => '<dl>' +
+        values.map((value, i) => '<div><dt>' + columns[i] + ':</dt><dd>' + value + '</dd></div>').join("") +
+        '</dl>').join("") + '</div>';
+  }
+  document.querySelector("#econ").insertAdjacentHTML("beforeend", layout(econ));
+  document.querySelector("#stat").insertAdjacentHTML("beforeend", layout(stat));
+  const ratings = {
+    "nora ellis": { id: 1, avgRating: 4.1, count: 54, difficulty: 3.4, wouldTakeAgain: 84, spread: [3, 3, 6, 15, 27] },
+    "maya chen": { id: 2, avgRating: 4.6, count: 80, difficulty: 2.7, wouldTakeAgain: 93, department: "Economics", spread: [1, 1, 5, 15, 58] },
+    "evan brooks": { id: 3, avgRating: 3.6, count: 28, difficulty: 3.2, wouldTakeAgain: 70, spread: [3, 3, 5, 8, 9] },
+    "alex rivera": { id: 4, avgRating: 5, count: 2, spread: [0, 0, 0, 0, 2] }
+  };
+  const courses = { updated: new Date().toISOString(), professors: {
+    1: { courses: { "ECON 101": [10, 46, 31], "STOR 155": [20, 80, 60] } },
+    2: { courses: { "ECON 101": [20, 80, 62], "STOR 155": [15, 67.5, 44] } },
+    3: { courses: { "ECON 101": [10, 40, 35] } },
+    4: { courses: { "ECON 101": [2, 10, 4] } }
+  } };
+  window.chrome = {
+    runtime: { sendMessage: async () => {}, getURL: file => "data:application/json," +
+      encodeURIComponent(JSON.stringify(file === "courses.json" ? courses : ratings)) },
+    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } }
+  };
+</script>
+<script src="../names.js"></script>
+<script src="../rmp.js"></script>
+<script src="../ranks.js"></script>
+<script src="../shortlist.js"></script>
+<script src="../content.js"></script>
+</html>

@@ -5,8 +5,17 @@ This extension adds RateMyProfessor ratings directly to the UNC Chapel Hill clas
 
 The goal is to make course planning easier by keeping everything in one place, so you don’t have to switch between tabs or manually search for professors. The extension runs entirely in the browser and only displays information for supported UNC class pages.
 
+## Compare sections
+Choose **Rank professors** beside a course to see instructors in the displayed results, ordered by their overall rating. The button appears when at least two instructors have five or more ratings each. Equal displayed scores share a rank. A professor teaching multiple sections appears once.
+
+A green **O** marks a section that UNC explicitly labels open. **Top open option** marks the highest-rated eligible professor with an open section, including ties. Check UNC for restrictions before enrolling. An unmarked section may have an unknown status.
+
+Hover over a name or focus a score to highlight that instructor’s other sections in the course. Choose a name in the list to keep the highlight and jump to an open section when available. **Clear highlight** or Escape clears it. Comparing sections uses the ratings already available in your browser and leaves UNC’s rows in place.
+
 ## Course ratings
 Hovering over a score also shows the professor's average in that course, such as "ECON 101: 3.9 from 308 ratings", and how that compares with everyone else who has taught it. The comparison needs at least 5 ratings on each side, and includes professors who have since left.
+
+A separate line appears when the course score is at least 0.5 points above or below that professor’s own overall rating. The threshold is checked before rounding.
 
 These come from `courses.json`. For professors who aren't in it, or when it's over 30 days old, the extension makes one request and saves the totals for 30 days. To update the file:
 
@@ -26,7 +35,7 @@ The first command takes about 51 requests, 3 seconds apart. It uses search, so r
 
 ## Install
 1. Download this repository.
-2. Open `chrome://extensions` and turn on **Developer mode**.
+2. Open `brave://extensions` in Brave or `chrome://extensions` in Chrome and turn on **Developer mode**.
 3. Click **Load unpacked** and choose this folder.
 
 ## Adding missing instructors
@@ -105,3 +114,5 @@ Run `node --test` to check matching, ratings, course comparisons and the backgro
 To preview with fictional instructors and course ratings, run `python -m http.server --bind 127.0.0.1` and open `http://127.0.0.1:8000/test/mock.html`. Resize the window to see the narrow layout. The latest course comparison example is on Greta Highmark's score.
 
 With Playwright and Chromium available, run `node tools/check_overlay.js` for offline checks of keyboard navigation, profile updates, cached results, touch and enlarged text. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` if using a separate Chromium installation. The script intercepts external links locally and uses the mock's storage. It does not sign in to UNC or request real ratings.
+
+Open `test/search.html` to try the short list with fictional sections. Run `node tools/check_unpacked.js` for an offline test of the unpacked extension on intercepted class pages in a temporary profile. This does not test an authenticated UNC session.
